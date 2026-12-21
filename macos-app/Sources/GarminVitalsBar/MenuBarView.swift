@@ -529,7 +529,7 @@ struct MenuBarView: View {
                 .foregroundStyle(Color.gvInk)
                 .controlSize(.mini)
             } else {
-                Text("Tap Evaluate to turn your last \(store.rangeDays) days into a readiness label and quick recommendations.")
+                Text("Tap Evaluate to turn your last \(store.aiRangeDays) days into a readiness label and quick recommendations.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.gvMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -746,6 +746,70 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            VStack(alignment: .leading, spacing: 9) {
+                Text("HISTORY ARCHIVE")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color.gvMuted)
+                if let archive = store.insights?.archive {
+                    let start = archive.firstDate.map { Format.shortDate(day: $0) } ?? "—"
+                    let end = archive.lastDate.map { Format.shortDate(day: $0) } ?? "—"
+                    Text("\(archive.totalDays ?? 0) daily records · \(start) → \(end)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.gvText)
+                    Text("\(archive.totalActivities ?? 0) activities · \(archive.totalWeighIns ?? 0) weigh-ins · \(archive.totalPersonalRecords ?? 0) personal records · \(archive.sleepNights ?? 0) sleep nights")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.gvMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let lastFull = archive.lastFullSync {
+                        Text("Last full backfill \(Format.relative(from: lastFull))")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.gvMuted)
+                    }
+                } else {
+                    Text("No archive summary loaded yet.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.gvMuted)
+                }
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await store.backfillHistory() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if store.isSyncing {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "clock.arrow.circlepath")
+                            }
+                            Text(store.isSyncing ? "Backfilling…" : "Backfill All Garmin History")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                    }
+                    .disabled(store.isSyncing)
+                    Spacer(minLength: 0)
+                }
+                if let status = store.statusMessage {
+                    Text(status)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.gvMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Pulls every available Garmin day (daily summaries, sleep stages, HRV, readiness, training status/load, VO₂ max, respiration, weight, personal records, race predictions and all activities) into the local SQLite archive. Existing history is merged, never deleted. A backfill can take about a minute.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.black.opacity(0.2))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.gvBorder, lineWidth: 1)
+            )
+
             HStack {
                 Button("Reset to Default") {
                     urlText = AppStore.defaultBaseURL
@@ -757,7 +821,7 @@ struct SettingsView: View {
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 460)
         .background(Color.gvBackground)
         .preferredColorScheme(.dark)
         .onAppear { urlText = store.baseURLString }

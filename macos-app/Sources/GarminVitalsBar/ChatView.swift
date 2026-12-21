@@ -227,7 +227,7 @@ struct AskAIChatView: View {
                 Image(systemName: "bubble.left.and.text.bubble.right.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.gvGreen)
-                Text("Ask about your last \(store.rangeDays) days — sleep, HRV, training, stress or recovery.")
+                Text("Ask about your last \(store.aiRangeDays) days — sleep, HRV, training, stress or recovery.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.gvText.opacity(0.9))
             }
@@ -304,7 +304,7 @@ struct AskAIChatView: View {
     }
 
     private var footerHint: String {
-        "Reading your last \(store.rangeDays) days + activities and notes · sent to OpenCode Go (\(store.chatModelDisplayName)) · not medical advice"
+        "Reading your last \(store.aiRangeDays) days + activities and notes · sent to OpenCode Go (\(store.chatModelDisplayName)) · not medical advice"
     }
 
     private var inputRow: some View {

@@ -143,15 +143,25 @@ def today() -> dict:
 
 
 @app.get("/api/history")
-def history(days: int = Query(default=14, ge=1, le=365)) -> list[dict]:
-    """Array of daily_vitals ordered ascending by date (7, 14, 30, 90 supported)."""
+def history(days: int = Query(default=14, ge=0, le=3650)) -> list[dict]:
+    """Array of daily_vitals ordered ascending by date.
+
+    ``days=0`` returns the entire local archive (all history); otherwise the
+    most recent ``days`` rows.
+    """
     return db.get_daily_vitals(days)
 
 
 @app.get("/api/activities")
-def activities(limit: int = Query(default=20, ge=1, le=200)) -> list[dict]:
+def activities(limit: int = Query(default=50, ge=1, le=2000)) -> list[dict]:
     """Recent activities ordered descending by start_time."""
     return db.get_recent_activities(limit)
+
+
+@app.get("/api/insights")
+def insights() -> dict:
+    """Archive totals, body composition, personal records and race predictions."""
+    return db.get_insights()
 
 
 @app.get("/api/garmin/status")
@@ -183,14 +193,20 @@ def garmin_login_mfa(req: GarminMfaRequest) -> dict:
 
 
 @app.post("/api/sync")
-def sync(days: int = Query(default=14, ge=1, le=90)) -> dict:
-    """Fetch the last `days` from Garmin Connect using cached tokens.
+def sync(
+    days: int = Query(default=14, ge=1, le=3650),
+    full: bool = Query(default=False),
+) -> dict:
+    """Sync Garmin Connect data using cached tokens.
 
+    Normal sync refreshes the last `days` days using Garmin's range endpoints.
+    `full=true` discovers the earliest available Garmin data and backfills the
+    complete history archive. Existing rows are merged, never deleted.
     Returns 401 when Garmin tokens are missing/expired so the app can prompt
     the user to reconnect in the UI.
     """
     try:
-        return garmin_sync.sync_garmin_data(days)
+        return garmin_sync.sync_garmin_data(days=days, full=full)
     except garmin_sync.GarminAuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
 

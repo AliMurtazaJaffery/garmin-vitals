@@ -2,7 +2,7 @@
 
 A local-first personal health dashboard and AI recovery evaluator for Garmin watches + macOS.
 
-- **`backend/`** — Python + FastAPI + SQLite + `garminconnect` + AI evaluator (**OpenCode Go** by default; optional Ollama / Gemini / OpenAI / Anthropic).
+- **`backend/`** — Python + FastAPI + SQLite + `garminconnect` + AI evaluator (**OpenCode Go** by default; optional Ollama / Gemini / OpenAI / Anthropic). Maintains a complete local history archive using Garmin's range endpoints.
 - **`macos-app/`** — Native SwiftUI menu bar app (`MenuBarExtra` popover + expanded dashboard `Window` with Swift Charts) talking to the local API. Includes Garmin sign-in/reconnect sheets and an **Ask Garmin Vitals** chat panel powered by **OpenCode Go** (streaming answers grounded in your real data).
 
 Your health data stays in local SQLite. It goes to Garmin Connect only to fetch your watch data, and is sent to an LLM provider only when you run an evaluation or send a chat message. The app is informational only and is **not medical advice**.
@@ -24,7 +24,7 @@ garmin-vitals/
 │   │   ├── main.py          # FastAPI JSON API & routes for the desktop app
 │   │   ├── config.py        # Settings from .env
 │   │   ├── db.py            # SQLite schema & CRUD helpers
-│   │   ├── garmin_sync.py   # garminconnect token cache + data sync
+│   │   ├── garmin_sync.py   # garminconnect token cache + range-based full-history sync
 │   │   ├── garmin_auth.py   # UI sign-in / MFA flow (tokens saved to .garmin_tokens)
 │   │   ├── evaluator.py     # AI Recovery Brief evaluator (OpenCode Go default; Ollama / Gemini / OpenAI / Anthropic)
 │   │   ├── chat.py          # OpenCode Go streaming chat (key storage, models, grounded snapshot)
@@ -46,13 +46,15 @@ garmin-vitals/
             ├── MenuBarView.swift         # Compact popover with today's vitals & actions
             ├── GarminLoginView.swift     # In-app Garmin sign-in / MFA sheet + connect banner
             ├── ChatView.swift            # Ask Garmin Vitals chat panel + Connect OpenCode Go sheet
-            ├── DashboardView.swift       # Expanded window with trends, activities, AI brief, chat
+            ├── DashboardView.swift       # Expanded window with KPIs, charts, activities, AI brief, chat
+            ├── HistoryCharts.swift       # Extra Swift Charts (steps, readiness, training load, weight)
+            ├── HistoryRecordsView.swift  # History & Records — archive totals, PRs, race predictions, weight
             └── DetailedVitalsView.swift  # Daily Vitals Detail — every stored field for any day
 ```
 
 At runtime the backend also creates (all git-ignored):
 
-- `data/garmin_vitals.db` — SQLite database (WAL mode)
+- `data/garmin_vitals.db` — SQLite history archive (WAL mode); keeps every synced day, body composition, personal records and activities
 - `data/chat_config.json` — saved OpenCode Go API key + model (mode `600`, written by the app's Connect sheet)
 - `.garmin_tokens/` — cached Garmin OAuth/session tokens (live mode only)
 - `macos-app/build/` — local release `.app` bundle produced by `build_app.sh` (installed copy lives in `/Applications/GarminVitalsBar.app`)
@@ -98,13 +100,14 @@ Keep the backend terminal running. In a second terminal, launch the macOS menu b
 
 Once connected, the macOS app shows:
 
-- **Top bar** — `LIVE` status pill, last-synced time, `7D | 14D | 30D` range selector, **Sync**, **Evaluate**
+- **Top bar** — `LIVE` status pill, last-synced time, history-range menu (`7D`, `14D`, `30D`, `90D`, `1Y`, `All`), **Sync**, **Evaluate**
 - **Today KPI grid** — Body Battery, Sleep Score (+ Deep/Light/REM/Awake bar and durations), HRV (+ status badge + nightly/weekly values), Resting HR (+ 7-day delta), Stress (avg/max), Steps (+ distance), Training Readiness / VO₂ Max (falls back to the latest reading in range when today has none), Calories (active/total), SpO₂ and Respiration
 - **AI Recovery Brief** — readiness badge (`Push` / `Steady` / `Recover`), summary, Observations, Recommendations, provider/model + timestamp — written by your OpenCode Go model (when no key is connected, this section shows an **Add OpenCode Go key** button instead)
 - **Ask Garmin Vitals chat** — open the dashboard's chat panel (or **Ask AI** in the menu bar popover) and ask questions about your data; answers stream in live using the same OpenCode Go key/model. See [Ask AI chat (OpenCode Go)](#ask-ai-chat-opencode-go).
-- **Trends** — native Swift Charts for HRV & Resting HR and Body Battery / Stress, plus stacked sleep-stage bars
-- **Daily Vitals Detail** — pick any day in the selected range to see every stored Garmin field in one panel: resting/min/max HR, HRV status + last-night/weekly averages, Body Battery current/high/low/charged/drained, stress avg/max, steps, distance, active/total calories, sleep score + duration/deep/light/REM/awake, SpO₂, respiration, VO₂ max and training readiness (missing fields show `—`).
-- **Recent Activities** — your synced Garmin runs, walks, rides and strength sessions with start time, distance, duration, pace, avg HR, max HR, calories and elevation
+- **Trends** — native Swift Charts across the selected range: HRV & Resting HR, Body Battery & Stress, stacked Sleep Stages, daily Steps, Sleep Score & Training Readiness, Training Load (acute vs chronic) and Weight
+- **History & Records** — all-time archive totals (steps, distance, active energy, activities, average sleep), Garmin **Personal Records**, **Race Predictions**, and **Body & Weight** history
+- **Daily Vitals Detail** — pick any day in the selected range to see every stored Garmin field in grouped panels: resting/min/max HR, HRV status + last-night/weekly/5-min-high averages + baseline range + feedback, Body Battery current/high/low/charged/drained, stress avg/max + duration breakdown, steps vs goal, distance, floors, intensity minutes, active/total/resting calories, hydration, sleep score/quality/window/need/duration/deep/light/REM/awake + overnight HR/HRV/respiration/SpO₂/BB change, respiration avg/range, training readiness/level/feedback, VO₂ max, fitness age, training status, acute/chronic load and ACWR (missing fields show `—`).
+- **Activities** — every synced Garmin activity in your archive (runs, walks, rides, strength, tennis, swimming, etc.) with start time, distance, duration, pace, avg HR, max HR, calories and elevation
 - **Quick Note** — one-line input + mood/energy pills (1–5) posting to `POST /api/notes`
 
 The dashboard auto-refreshes every 5 minutes and whenever you press a button. The backend and app keep running in the background after the permanent install.
@@ -124,12 +127,27 @@ swift run
 
 - A heart icon with a compact number (Body Battery, or resting HR) appears in the menu bar.
 - Click it to open the 340 pt popover: 2×2 KPI grid (Body Battery, Sleep Score, HRV, Stress) + Resting HR & Steps row, mini AI readiness strip, and buttons: **Sync**, **Evaluate**, **Open Dashboard**, and **Quit** in the footer.
-- **Open Dashboard** opens the full window (min 760×540) with range picker (7D/14D/30D), KPI cards, the AI brief, a **Daily Vitals Detail** panel (day picker + every stored Garmin field), Swift Charts (HRV & Resting HR, Body Battery & Stress, stacked Sleep Stages), recent activities (time, distance, duration, pace, avg/max HR, calories, elevation) and a quick-note composer.
-- The gear icon opens a **Settings sheet** where you can change the backend URL (default `http://127.0.0.1:8000`). The URL is persisted in `UserDefaults`.
+- **Open Dashboard** opens the full window (min 760×540) with the history-range menu (`7D` through `All`), KPI cards, the AI brief, Swift Charts (HRV & Resting HR, Body Battery & Stress, Sleep Stages, Steps, Sleep Score & Readiness, Training Load, Weight), a **History & Records** panel (archive totals, personal records, race predictions, body/weight history), a **Daily Vitals Detail** panel (day picker + every stored Garmin field), the full activity archive (time, distance, duration, pace, avg/max HR, calories, elevation) and a quick-note composer.
+- The gear icon opens a **Settings sheet** where you can change the backend URL (default `http://127.0.0.1:8000`), see the local archive coverage, and press **Backfill All Garmin History** to pull every available day, weigh-in, personal record, race prediction and activity. The URL is persisted in `UserDefaults`.
 - **Garmin account, entirely in the UI:** the footer's **Garmin / Connect Garmin** button (and the person icon in the dashboard) opens a sign-in sheet for your Garmin email + password, followed by a verification-code step when Garmin asks for MFA. If **Sync** fails because the token expired, the sheet opens automatically and retries the sync after you sign in. No Terminal or CLI login is ever required. When no token is saved, a "Garmin not connected" banner offers **Connect**.
 - **Ask Garmin Vitals chat:** a chat panel in the dashboard with streaming replies, suggested prompts (sleep, readiness, training, HRV/stress), a **model dropdown pill** (click it at the top of the chat — or in the AI Recovery Brief header — to switch models instantly) + Go-usage badge, Stop/Clear controls and inline errors. If OpenCode Go isn't connected, it shows a **Connect OpenCode Go** button that opens a sheet (API key + model picker + usage meters, plus **Open OpenCode Console** and **Disconnect**). The popover's **Ask AI about your data** button opens the dashboard and focuses the chat input.
 - The app auto-refreshes every **5 minutes** in the background via a `Task` timer, and refreshes when the popover opens if data is stale.
 - If the backend is not running, the app shows a friendly "Backend offline" banner with a **Retry** button instead of failing silently.
+
+### Full history archive (SQLite)
+
+Garmin Vitals keeps a permanent local archive of everything it has synced, so you can analyse long-term trends later even if Garmin Connect prunes data for your device:
+
+- **Normal Sync** refreshes the recent window (14–90 days depending on the selected range) and merges rows by date — it never deletes older days.
+- **Backfill all history:** click the gear icon → **Backfill All Garmin History** (or run `curl -X POST "http://127.0.0.1:8000/api/sync?full=true"`). The backend searches backwards a year at a time (until two empty years are found), then pulls every available day via Garmin's range endpoints:
+  - daily summaries: steps, distance, step goal, floors, calories (active/total/resting), heart rate min/max/resting, intensity minutes, stress avg/max + duration breakdown, Body Battery current/high/low/charged/drained, respiration avg/min/max, hydration
+  - sleep: score, quality, need, start/end window, deep/light/REM/awake, overnight avg HR, HRV and respiration, overnight SpO₂, skin temperature, Body Battery change; plus HRV status, last-night/weekly averages, 5-min high, baseline range and feedback
+  - training: Training Readiness score/level/feedback, Training Status (Productive, Maintaining, …), acute/chronic load, ACWR %, VO₂ max, fitness age
+  - Health Status daily metrics (HRV/HR/respiration baselines, SpO₂, skin temp)
+  - body composition/weigh-ins (weight, BMI, body fat %, etc. when recorded), personal records, race predictions and **every** activity your account has recorded
+- **Where it lives:** `data/garmin_vitals.db` (git-ignored local SQLite, WAL mode, mode `0600`). Copy that file to back up your archive (stop the backend first); deleting it deletes your history. Existing rows are merged, never removed by a sync.
+- **Fetching plenty from a small watch:** a range-based backfill is fast (about a dozen requests). On the first run for this account it fetched **107 days (Sep 6 → Dec 21, 2026), 31 activities, 3 weigh-ins and 12 personal records** in ~85 seconds — most of that time is the Garmin login/token refresh, not the data. Running Sync again later only refreshes recent days and keeps all prior history.
+- **AI context:** the AI Recovery Brief and Ask Garmin Vitals chat use up to the most recent **90 days** so prompts stay compact and affordable; the UI, charts, detail panel, records and local DB hold the full archive.
 
 Prefer to just compile?
 
@@ -266,17 +284,24 @@ curl -X POST http://127.0.0.1:8000/api/garmin/login/mfa \
 curl http://127.0.0.1:8000/api/garmin/status
 # Sync
 curl -X POST "http://127.0.0.1:8000/api/sync?days=14"
-# {"synced_days":14,"synced_activities":5,"synced_at":"..."}
+# {
+#   "synced_days": 14, "synced_activities": 5, "synced_weigh_ins": 0,
+#   "synced_personal_records": 12, "synced_at": "...", "full": false,
+#   "history_start": "2026-09-06", "history_end": "2026-12-21",
+#   "total_days": 107, "total_activities": 31
+# }
 ```
 
 How sync works (`backend/app/garmin_sync.py`):
 
 - Loads cached tokens with `Garmin().login(token_dir)` — passwords are never hardcoded or needed at runtime.
-- Fetches each metric independently (`get_stats`, `get_sleep_data`, `get_hrv_data`, `get_body_battery`, `get_stress_data`, `get_training_readiness`, `get_activities`), each wrapped in its own `try/except`. If your watch does not expose a field on a given day (e.g. training readiness before the HRV baseline, or SpO₂ if Pulse Ox is off), that column is `None` and the rest of the day still syncs. The UI hides or shows "—" gracefully for missing values.
-- Pauses `0.2s` between per-day requests to avoid rate limiting.
+- Uses Garmin's **range endpoints**: `/v2/dailysummaries` (steps, floors, calories, heart rate, intensity minutes, stress breakdown, Body Battery, respiration, hydration), `get_sleep_daily` (sleep stages/score/need/overnight HR/HRV/respiration/SpO₂/skin temp), `get_hrv_data_range`, `get_max_metrics_range` (VO₂ max), `get_training_readiness_range`, `get_health_status_range`, `get_weekly_training_status` (status, acute/chronic load, ACWR), `get_body_composition`, `get_personal_record`, `get_race_predictions`, and `get_activities_by_date` (all pages for a full backfill). A full backfill is about a dozen requests, not one call per day per metric.
+- Each range call is wrapped in its own `try/except`. If your watch or account doesn't expose a metric (e.g. SpO₂ with Pulse Ox off, VO₂ max before a run), that column stays empty/`None` for that day while everything else syncs. The UI shows "—" gracefully.
+- A normal sync refreshes the last `days` window and **merges into existing rows** (non-null values overwrite, fields a failed source did not return are kept). A `full=true` backfill walks backwards a year at a time until two empty years, then backfills all available history. Nothing is deleted by syncing.
+- Pauses `0.2s` between requests to avoid rate limiting. On this setup, the Garmin login/token refresh itself can take ~60–80 seconds, so a sync or backfill can take about a minute even though the data calls are quick.
 - If tokens are missing/expired, `POST /api/sync` returns **`401`** with a message telling the user to reconnect; the macOS app catches this and opens the Garmin sign-in sheet automatically.
 
-> Tip: the database starts empty and only ever contains data pulled from your Garmin account. To start fresh, stop the backend and delete `data/garmin_vitals.db*`; tokens are separate in `.garmin_tokens/`.
+> Tip: the database starts empty and only ever contains data pulled from your Garmin account. To start fresh, stop the backend and delete `data/garmin_vitals.db*` (this deletes the local history archive; use **Backfill All Garmin History** to rebuild); tokens are separate in `.garmin_tokens/`. Back up your archive by copying `data/garmin_vitals.db` while the backend is stopped.
 
 ---
 
@@ -332,7 +357,7 @@ ANTHROPIC_API_KEY=sk-ant-...
 ANTHROPIC_MODEL=claude-3-5-haiku-latest
 ```
 
-With a cloud provider selected, the compact JSON payload of your selected vitals range, up to 10 recent activities and recent notes is sent to that provider when you press **Evaluate**.
+With a cloud provider selected, the compact JSON payload of your selected AI window (up to the last 90 days; `1Y`/`All` are capped at 90 days for AI), up to 10 recent activities and recent notes is sent to that provider when you press **Evaluate**.
 
 ### Evaluation behavior
 
@@ -356,7 +381,7 @@ With a cloud provider selected, the compact JSON payload of your selected vitals
 
 ## Ask AI chat (OpenCode Go)
 
-The macOS dashboard has an **Ask Garmin Vitals** chat panel (and the popover has an **Ask AI about your data** button). Answers stream in live and are grounded in a compact snapshot of your real SQLite data: daily vitals for the selected range (7/14/30 days), up to 10 recent activities, recent notes and your latest evaluation. The model is instructed to cite your numbers, say when data is missing, stay concise, and never diagnose medical conditions.
+The macOS dashboard has an **Ask Garmin Vitals** chat panel (and the popover has an **Ask AI about your data** button). Answers stream in live and are grounded in a compact snapshot of your real SQLite data: daily vitals for the selected AI window (`7D`/`14D`/`30D`/`90D`, with `1Y`/`All` capped at the last 90 days), up to 10 recent activities, recent notes and your latest evaluation. The model is instructed to cite your numbers, say when data is missing, stay concise, and never diagnose medical conditions.
 
 It uses **OpenCode Go's OpenAI-compatible inference API** (`https://opencode.ai/inference/go/openai/v1/chat/completions`) with your Go subscription allowance — no Ollama and no extra billing. Requests send `User-Agent: GarminVitals/1.0` and a stable `x-opencode-session` header per conversation, as Go requires.
 
@@ -367,7 +392,7 @@ It uses **OpenCode Go's OpenAI-compatible inference API** (`https://opencode.ai/
    - **Expiration:** for a personal Mac, **90 days** is a good balance; or choose **Never** / the longest your workspace allows if you'd rather not rotate it. Console API keys are not OAuth tokens, so they cannot be refreshed programmatically — if one expires or is revoked, create a new key in Console and paste it into the app's Connect sheet (it replaces the saved key and keeps your model choice).
 2. In the dashboard's **Ask Garmin Vitals** panel click **Connect OpenCode Go** (or the key button in the chat header). Paste the `oc_sk_…` key, pick a model (default **DeepSeek V4.1 Flash 1214**, id `deepseek-v4.1-flash`; the list is fetched live from `GET https://opencode.ai/inference/go/v1/models`), and click **Connect**.
 3. The key is validated against `GET /inference/go/v1/usage` and saved **only on this Mac** in git-ignored `data/chat_config.json` (permissions `600`). It is never returned by the API, written to logs, or committed to git. The sheet shows 5-hour / weekly / monthly Go usage meters and a **Disconnect** button.
-4. Ask away. Every question rebuilds the snapshot from SQLite; changing the 7D/14D/30D range changes the next message's window. **Clear** starts a new conversation (`ses_…` session id).
+4. Ask away. Every question rebuilds the snapshot from SQLite. The **history-range menu** (`7D`, `14D`, `30D`, `90D`, `1Y`, `All`) controls the archive views; AI briefs/chat use the selected range capped at the most recent **90 days** (so `1Y` and `All` also send 90 days). **Clear** starts a new conversation (`ses_…` session id).
 
 **Switching models:** click the model pill (e.g. **DeepSeek V4.1 Flash 1214** ▾) at the top of the **Ask Garmin Vitals** panel or in the **AI Recovery Brief** header. Pick any model from Go's live list; the selection is saved immediately to `data/chat_config.json` without re-entering your key, and applies to future chat messages **and** AI Recovery Briefs. **Refresh model list** reloads the catalog; **Load models** retries if the list didn't load the first time.
 
@@ -377,7 +402,7 @@ Environment fallback (if you prefer `.env`): `OPENCODE_API_KEY` (or `OPENCODE_GO
 
 ### What gets sent & privacy
 
-- Only when you send a chat message: the message, last 20 turns of conversation history, and the compact health snapshot (vitals for the selected range, recent activities, notes, latest evaluation). Garmin credentials/tokens in `.garmin_tokens/` are never sent.
+- Only when you send a chat message: the message, last 20 turns of conversation history, and the compact health snapshot (vitals for up to the last 90 days, recent activities, notes, latest evaluation). Garmin credentials/tokens in `.garmin_tokens/` are never sent.
 - Model retention varies by model in Go's catalog; the default DeepSeek V4.1 Flash is listed as 0-day retention (ZDR) at the time of writing. Check the Console Go page for the current list.
 - Actionable error messages appear right in the chat: 401 rejected/revoked key (open settings to update it), 403 key not covered by an active Go subscription or model restricted by workspace privacy settings, 429 usage/rate limit (reset times come from the usage endpoint), 402 balance.
 
@@ -428,12 +453,13 @@ The `mcp` Python package is in `backend/requirements.txt` (re-run `pip install -
 | --- | --- |
 | `get_overview` | Compact snapshot: LLM provider, Garmin connection, row counts, latest vitals, latest evaluation. Start here. |
 | `get_today` | Latest day's vitals + today's notes + latest evaluation (same as `GET /api/today`). |
-| `get_history` (`days`, optional `fields`) | Daily vitals, ascending by date (1–365 days). Pass `fields` to slim columns for context. |
-| `get_activities` (`limit`) | Recent activities with distance, pace, HR, calories, elevation. |
+| `get_history` (`days`, optional `fields`) | Daily vitals, ascending by date (1–3650 days; 3650 returns the entire archive). Pass `fields` to slim columns for context. |
+| `get_insights` | All-time archive totals, body composition, personal records and race predictions. |
+| `get_activities` (`limit`) | Activities with distance, pace, HR, calories, elevation (up to 500 — all stored activities). |
 | `get_notes` (`days`) | Recent notes with mood/energy/source/text. |
 | `get_latest_evaluation` / `list_evaluations` | Stored AI evaluations. |
 | `add_note` (`text`, `mood`, `energy`, `source`) | Save a note for today. |
-| `sync_data` (`days`) | Pull the latest `days` from Garmin Connect using cached tokens; returns `{ok: false, error}` if you need to reconnect in the app. |
+| `sync_data` (`days`, `full`) | Refresh the last `days` from Garmin Connect; `full=true` backfills the complete history archive. Returns `{ok: false, error}` if you need to reconnect in the app. |
 | `run_evaluation` (`days`) | Run the backend's configured `LLM_PROVIDER` evaluator and store it. |
 
 The server reads/writes the same SQLite DB as the FastAPI backend, so it works even while the backend restarts. `LLM_PROVIDER` and other `.env` settings apply. Tools return structured JSON.
@@ -462,9 +488,10 @@ All responses are JSON. The server binds to `127.0.0.1:8000` by default (`HOST`/
 | `POST /api/garmin/login` | Body: `{ "email": "...", "password": "..." }`. Signs in to Garmin Connect from the UI. Returns `{ "status": "ok" }` (tokens saved) or `{ "status": "mfa_required", "login_id": "...", "message": "..." }`. Errors: 400 bad credentials/code, 429 rate-limited, 502 Garmin unreachable. |
 | `POST /api/garmin/login/mfa` | Body: `{ "login_id": "...", "code": "123456" }`. Completes an MFA sign-in and saves tokens. Returns `{ "status": "ok" }`; a wrong code returns 400 and keeps the pending session for retry (10-minute TTL). |
 | `GET /api/today` | `{ date, vitals, notes, evaluation }` — latest `daily_vitals` row + today's notes + latest evaluation. |
-| `GET /api/history?days=14` | Array of `daily_vitals` ordered ascending by date (7, 14, 30, 90 supported). |
-| `GET /api/activities?limit=20` | Recent activities ordered descending by `start_time`. |
-| `POST /api/sync?days=14` | Fetches the last `days` from Garmin Connect using cached tokens and upserts them into SQLite. Returns `{ synced_days, synced_activities, synced_at }`. Returns **401** when the Garmin token is missing/expired so the app can prompt for sign-in. |
+| `GET /api/history?days=14` | Array of `daily_vitals` ordered ascending by date (any `days` 1–3650, or `days=0` for the entire local archive). |
+| `GET /api/activities?limit=20` | Recent activities ordered descending by `start_time` (default 50, up to 2000 — `limit=500` returns all stored activities). |
+| `GET /api/insights` | `{ archive, body_composition, personal_records, race_predictions }`: all-time totals/coverage, weigh-ins, Garmin personal records and predicted race times. |
+| `POST /api/sync?days=14` | Range sync for the last `days` from Garmin Connect using cached tokens, merged into SQLite. Add `full=true` to discover and backfill the earliest available Garmin data (daily summaries, sleep, HRV, readiness, training status/load, health status, body composition, PRs, race predictions, all activities). Returns `{ synced_days, synced_activities, synced_weigh_ins, synced_personal_records, synced_at, full, history_start, history_end, total_days, total_activities }`. Returns **401** when the Garmin token is missing/expired so the app can prompt for sign-in. |
 | `POST /api/evaluate` | Body: `{ "days": 7 }`. Runs the configured LLM on vitals + up to 10 activities + notes, saves it in `evaluations`, and returns it. |
 | `GET /api/evaluations/latest` | Most recent evaluation row (with parsed `observations`/`recommendations` arrays), or `null`. |
 | `POST /api/notes` | Body: `{ "text": "...", "mood": 4, "energy": 3, "source": "iphone" }` (`mood`/`energy` optional 1–5). Inserts a note for today and returns it. |
@@ -484,10 +511,15 @@ Interactive API docs (Swagger UI) are at `http://127.0.0.1:8000/docs`.
 curl http://127.0.0.1:8000/api/health
 curl http://127.0.0.1:8000/api/today
 curl "http://127.0.0.1:8000/api/history?days=14"
-curl "http://127.0.0.1:8000/api/activities?limit=20"
+curl "http://127.0.0.1:8000/api/history?days=0"      # entire local archive
+curl "http://127.0.0.1:8000/api/activities?limit=500"
+curl http://127.0.0.1:8000/api/insights
 
 # Sync from Garmin Connect (401 = reconnect needed; connect via the app or /api/garmin/login)
 curl -X POST "http://127.0.0.1:8000/api/sync?days=14"
+
+# Backfill every available Garmin day + all activities/records (~1 min; Garmin login is the slow part)
+curl -X POST "http://127.0.0.1:8000/api/sync?full=true"
 
 # Garmin connection state / in-app sign-in endpoints
 curl http://127.0.0.1:8000/api/garmin/status
@@ -595,10 +627,15 @@ Notes:
 
 `backend/app/db.py` creates, in WAL mode with `sqlite3.Row`:
 
-- `daily_vitals` (`date` PK, resting/min/max HR, HRV status + last-night/weekly averages, Body Battery current/high/low/charged/drained, stress avg/max, sleep score + duration/deep/light/REM/awake seconds, steps, calories total/active, distance, SpO2, respiration, VO2 max, training readiness, `raw_json`, `synced_at`)
-- `activities` (`activity_id` PK, `start_time`, `date`, `name`, `activity_type`, duration, distance, avg/max HR, calories, avg pace sec/km, elevation gain, `raw_json`, `synced_at`)
+- `daily_vitals` (`date` PK + every stored Garmin field: resting/min/max HR; HRV status, last-night/weekly/5-min-high averages, baseline low/high, feedback; Body Battery current/high/low/charged/drained; stress avg/max + rest/low/medium/high/activity duration splits; sleep score/quality/start/end/need + duration/deep/light/REM/awake seconds + avg HR/HRV/respiration/SpO₂/skin temp/Battery change; steps + goal, distance, floors up/down, intensity moderate/vigorous/goal minutes; calories total/active/resting; hydration ml/goal; respiration avg/min/max; SpO₂; VO₂ max; fitness age; training readiness/level/feedback; training status; acute/chronic load; ACWR % and status; `raw_json` with every raw Garmin payload for the day; `synced_at`)
+- `activities` (`activity_id` PK, `start_time`, `date`, `name`, `activity_type`, duration, distance, avg/max HR, calories, avg pace sec/km, elevation gain, full `raw_json`, `synced_at`)
+- `body_composition` (`sample_id` PK, `calendar_date`, `measured_at`, weight kg, BMI, body fat/water %, bone/muscle mass, visceral fat, metabolic age, source, `raw_json`, `synced_at`)
+- `personal_records` (`record_id` PK, Garmin `type_id`, label, value + unit, activity/date, status, `raw_json`, `synced_at`)
+- `app_meta` (`key` PK, JSON `value`, `updated_at`) — race predictions, last full backfill timestamp
 - `evaluations` (`id` PK, `created_at`, `range_days`, `provider`, `model`, readiness label, summary, observations/recommendations JSON, raw response)
 - `notes` (`id` PK, `created_at`, `date`, `source`, mood, energy, text) — ready for the iPhone Action Button workflow
+
+Schema upgrades are automatic: on startup `db.init_db()` creates missing tables and adds any new `daily_vitals` columns with `ALTER TABLE`, without touching existing rows.
 
 Dates are stored as `YYYY-MM-DD`; timestamps as UTC ISO-8601 (`2026-01-31T07:15:00Z`).
 
@@ -627,15 +664,17 @@ Dates are stored as `YYYY-MM-DD`; timestamps as UTC ISO-8601 (`2026-01-31T07:15:
 | Live sync returns `synced_days: 0` | Token may be stale, or the watch hasn't uploaded. Click Sync again; if it returns 401, reconnect via the Garmin sheet (or `.venv/bin/python scripts/garmin_login.py`). Check backend logs — individual endpoints that your watch doesn't expose are skipped by design. Also confirm the watch synced to the Garmin Connect app/cloud first. |
 | "Garmin not connected" banner won't go away | Click **Connect** and finish sign-in; then Sync. Confirm the backend is reachable (`curl http://127.0.0.1:8000/api/health`) and restart the menu bar app if needed: `launchctl kickstart -k gui/$(id -u)/com.garminvitals.menubar`. |
 | Charts area is blank | The macOS app uses native Swift Charts and works fully offline; if a chart is empty, confirm the selected range has synced data. |
-| Forerunner fields show "—" or a card is hidden | Normal when a metric is not reported for that day. Training Readiness and VO₂ Max share a card, and VO₂ Max falls back to the most recent reading in the selected range. Garmin only records VO₂ Max on days it calculates it (e.g. outdoor runs). **SpO₂** is fetched from Garmin's dedicated Pulse Ox endpoint and only appears if Pulse Ox is enabled on the watch; **respiration** comes from daily stats/sleep. |
-| Want a clean slate | Stop the backend, delete `data/garmin_vitals.db*` (the DB stays empty until you Sync), then start it again. Delete `.garmin_tokens/` to disconnect Garmin or force the app to ask for sign-in again. |
+| Forerunner fields show "—" or a card is hidden | Normal when a metric is not reported for that day. Training Readiness and VO₂ Max share a card, and VO₂ Max falls back to the most recent reading in the selected range. Garmin only records VO₂ Max on days it calculates it (outdoor runs etc. — 9 of 107 days in this archive). **SpO₂**, **skin temperature** and **fitness age** only appear if Garmin reports them (Pulse Ox must be enabled on the watch; this watch currently reports no SpO₂/skin-temp values). Respiration comes from daily summaries/sleep. |
+| Want more history / an older date is missing | Open the gear sheet → **Backfill All Garmin History** (or `curl -X POST "http://127.0.0.1:8000/api/sync?full=true"`). It fetches every day Garmin has (account history starts at the first watch day; for this account Sep 6, 2026). Normal **Sync** only refreshes the last 14–90 days and keeps all older rows. |
+| Sync or backfill seems stuck | Garmin login/token refresh can take ~60–80 seconds on this network before any data call starts; the full backfill itself is only a dozen range calls. Leave the sheet open — the button shows **Backfilling…** and finishes with a count. If it fails, check `~/Library/Logs/GarminVitals/backend.err.log` or retry from Settings. |
+| Want a clean slate | Stop the backend, delete `data/garmin_vitals.db*` (this deletes the entire local history archive — the DB stays empty until you Sync; use **Backfill All Garmin History** to rebuild from Garmin), then start it again. Delete `.garmin_tokens/` to disconnect Garmin or force the app to ask for sign-in again. |
 | iPhone Shortcut can't connect | Ensure `.env` has `HOST=0.0.0.0`, restart the server, use the Mac's LAN/Tailscale IP (not `127.0.0.1`), and allow Python through the macOS firewall. |
 
 ---
 
 ## Privacy, safety & future extensions
 
-- **Local-first:** SQLite, the local API and the macOS app all run on your Mac. Your Garmin data is sent to Garmin Connect only to fetch watch data, and to OpenCode Go (or another AI provider you configure) only when you run an evaluation or send a chat message; `ollama` stays fully local.
+- **Local-first:** SQLite, the local API and the macOS app all run on your Mac. The full history archive (daily metrics, raw Garmin payloads, activities, weigh-ins, personal records) stays in `data/garmin_vitals.db` on this Mac. Your Garmin data is sent to Garmin Connect only to fetch watch data, and to OpenCode Go (or another AI provider you configure) only when you run an evaluation or send a chat message; `ollama` stays fully local.
 - **Secrets:** `.env`, `data/chat_config.json`, `.garmin_tokens/`, databases and build artifacts are git-ignored. Never commit them. OpenCode Go keys are stored only locally (mode `600`) and shown only as a masked hint; Garmin passwords are never stored.
 
 ### Where credentials are stored
@@ -667,10 +706,12 @@ Hooks kept clean for future phases:
 - Quick endpoint smoke test while the server runs:
 
   ```bash
-  for path in /api/health /api/today "/api/history?days=14" "/api/activities?limit=20" /api/evaluations/latest "/api/notes?days=7"; do
+  for path in /api/health /api/today "/api/history?days=14" "/api/history?days=0" "/api/activities?limit=500" /api/insights /api/evaluations/latest "/api/notes?days=7"; do
     echo "== $path"; curl -s "http://127.0.0.1:8000$path" | head -c 300; echo
   done
   curl -s -X POST "http://127.0.0.1:8000/api/sync?days=14"; echo
+  # Full history backfill (about a minute; most of it is Garmin login)
+  curl -s -X POST "http://127.0.0.1:8000/api/sync?full=true"; echo
   curl -s -X POST http://127.0.0.1:8000/api/evaluate -H "Content-Type: application/json" -d '{"days": 7}'; echo
   curl -s -X POST http://127.0.0.1:8000/api/notes -H "Content-Type: application/json" -d '{"text": "Smoke test note", "mood": 4, "energy": 3, "source": "cli"}'; echo
   ```

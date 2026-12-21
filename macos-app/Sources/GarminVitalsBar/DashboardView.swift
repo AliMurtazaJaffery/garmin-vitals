@@ -48,6 +48,7 @@ struct DashboardView: View {
                         AskAIChatView()
                             .id("chat")
                         chartsSection
+                        HistoryArchiveView()
                         DetailedVitalsView()
                         activitiesSection
                         notesSection
@@ -110,20 +111,26 @@ struct DashboardView: View {
 
             Spacer(minLength: 8)
 
-            Picker(
-                "Range",
-                selection: Binding(
-                    get: { store.rangeDays },
-                    set: { newValue in Task { await store.setRange(newValue) } }
-                )
-            ) {
-                Text("7D").tag(7)
-                Text("14D").tag(14)
-                Text("30D").tag(30)
+            HStack(spacing: 5) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.gvMuted)
+                Picker(
+                    "Range",
+                    selection: Binding(
+                        get: { store.rangeDays },
+                        set: { newValue in Task { await store.setRange(newValue) } }
+                    )
+                ) {
+                    ForEach(AppStore.allowedRanges, id: \.self) { days in
+                        Text(AppStore.rangeLabel(days)).tag(days)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(width: 76)
+                .help("History range for KPI trends, charts, history panel and activity list")
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 168)
 
             Button {
                 Task { await store.sync() }
@@ -445,7 +452,7 @@ struct DashboardView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Color.gvMuted)
                         Spacer(minLength: 6)
-                        Text("Last \(evaluation.rangeDays ?? store.rangeDays) days · \(Format.relative(from: evaluation.createdAt))")
+                        Text("Last \(evaluation.rangeDays ?? store.aiRangeDays) days · \(Format.relative(from: evaluation.createdAt))")
                             .font(.system(size: 10.5))
                             .foregroundStyle(Color.gvMuted)
                     }
@@ -501,7 +508,7 @@ struct DashboardView: View {
                         Text("No AI brief yet")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Color.gvText)
-                        Text("Hit Evaluate to analyze your last \(store.rangeDays) days with your AI model.")
+                        Text("Hit Evaluate to analyze your last \(store.aiRangeDays) days with your AI model.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(Color.gvMuted)
                     }
@@ -560,7 +567,10 @@ struct DashboardView: View {
 
     private var chartsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("Trends", trailing: "Last \(store.rangeDays) days")
+            let trailing: String = store.rangeDays >= AppStore.allRangeDays
+                ? "All history · \(store.history.count) days"
+                : "Last \(store.rangeLabel)"
+            sectionHeader("Trends", trailing: trailing)
             if store.history.isEmpty {
                 Text("No history yet — run a Sync to populate the trend charts.")
                     .font(.system(size: 12.5))
@@ -590,6 +600,34 @@ struct DashboardView: View {
                     ) {
                         SleepChart(history: store.history)
                     }
+                    HStack(alignment: .top, spacing: 12) {
+                        ChartCard(
+                            title: "Steps",
+                            subtitle: "Daily step total across the selected range"
+                        ) {
+                            StepsChart(history: store.history)
+                        }
+                        ChartCard(
+                            title: "Sleep Score & Readiness",
+                            subtitle: "Sleep score vs training readiness (0–100)"
+                        ) {
+                            SleepReadinessChart(history: store.history)
+                        }
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        ChartCard(
+                            title: "Training Load",
+                            subtitle: "Acute vs chronic training load from Garmin Training Status"
+                        ) {
+                            TrainingLoadChart(history: store.history)
+                        }
+                        ChartCard(
+                            title: "Weight",
+                            subtitle: "Measured weigh-ins synced from Garmin Connect (kg)"
+                        ) {
+                            WeightChart(weighIns: store.insights?.bodyComposition ?? [])
+                        }
+                    }
                 }
             }
         }
@@ -600,8 +638,8 @@ struct DashboardView: View {
     private var activitiesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader(
-                "Recent Activities",
-                trailing: store.activities.isEmpty ? "" : "\(store.activities.count) most recent"
+                "Activities",
+                trailing: store.activities.isEmpty ? "" : "\(store.activities.count) recorded · full history"
             )
             VStack(spacing: 0) {
                 if store.activities.isEmpty {
@@ -695,7 +733,7 @@ struct DashboardView: View {
                                     HStack(spacing: 6) {
                                         if let mood = note.mood { noteTag("Mood \(mood)/5") }
                                         if let energy = note.energy { noteTag("Energy \(energy)/5") }
-                                        Text((note.source ?? "web").uppercased())
+                                        Text((note.source ?? "mac").uppercased())
                                             .font(.system(size: 8.5, weight: .bold))
                                             .tracking(0.6)
                                             .foregroundStyle(Color.gvMuted.opacity(0.8))

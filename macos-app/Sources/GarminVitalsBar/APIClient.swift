@@ -54,7 +54,7 @@ final class APIClient: @unchecked Sendable {
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 260
+        configuration.timeoutIntervalForResource = 320
         configuration.waitsForConnectivity = false
         self.session = URLSession(configuration: configuration)
 
@@ -146,12 +146,18 @@ final class APIClient: @unchecked Sendable {
         try await request(path: "/api/history?days=\(days)")
     }
 
-    func fetchActivities(limit: Int = 20) async throws -> [ActivityRecord] {
+    func fetchActivities(limit: Int = 500) async throws -> [ActivityRecord] {
         try await request(path: "/api/activities?limit=\(limit)")
     }
 
-    func triggerSync(days: Int = 14) async throws -> SyncResponse {
-        try await request(path: "/api/sync?days=\(days)", method: "POST", timeout: 250)
+    func fetchInsights() async throws -> InsightsResponse {
+        try await request(path: "/api/insights", timeout: 20)
+    }
+
+    /// Refresh the last `days` days, or backfill the entire Garmin archive when `full` is true.
+    func triggerSync(days: Int = 14, full: Bool = false) async throws -> SyncResponse {
+        let query = full ? "full=true&days=30" : "days=\(days)"
+        return try await request(path: "/api/sync?\(query)", method: "POST", timeout: 300)
     }
 
     func runEvaluation(days: Int = 7) async throws -> Evaluation {
@@ -313,7 +319,24 @@ final class APIClient: @unchecked Sendable {
 final class AppStore: ObservableObject {
     static let baseURLKey = "garminVitalsBaseURL"
     static let defaultBaseURL = APIClient.defaultBaseURLString
-    static let allowedRanges = [7, 14, 30]
+    /// Preset history ranges. 3650 is the "All" sentinel (all local history).
+    static let allowedRanges = [7, 14, 30, 90, 365, 3650]
+    static let allRangeDays = 3650
+    /// AI briefs and chat cap their context at the most recent 90 days.
+    static let aiMaxDays = 90
+
+    /// URL path value for `/api/history` (0 asks the backend for everything).
+    static func historyDays(for range: Int) -> Int {
+        range >= allRangeDays ? 0 : range
+    }
+
+    static func rangeLabel(_ range: Int) -> String {
+        switch range {
+        case allRangeDays: return "All"
+        case 365: return "1Y"
+        default: return "\(range)D"
+        }
+    }
 
     // Data
     @Published var health: HealthResponse?
@@ -322,9 +345,10 @@ final class AppStore: ObservableObject {
     @Published var activities: [ActivityRecord] = []
     @Published var latestEvaluation: Evaluation?
     @Published var notes: [Note] = []
+    @Published var insights: InsightsResponse?
 
     // UI state
-    @Published var rangeDays: Int = 7
+    @Published var rangeDays: Int = 3650
     @Published var isLoading = false
     @Published var isSyncing = false
     @Published var isEvaluating = false
@@ -386,6 +410,11 @@ final class AppStore: ObservableObject {
 
     var garminAccountEmail: String? { garminStatus?.email }
 
+    /// Days used for AI briefs/chat (the loaded range, capped at 90 days).
+    var aiRangeDays: Int { min(rangeDays, Self.aiMaxDays) }
+
+    var rangeLabel: String { Self.rangeLabel(rangeDays) }
+
     var chatConfigured: Bool { chatStatus?.configured == true }
 
     /// True when the evaluator is configured to use OpenCode Go (the default).
@@ -432,6 +461,7 @@ final class AppStore: ObservableObject {
         chatStatusError = nil
         chatModels = []
         chatModelsError = nil
+        insights = nil
         clearChat()
         Task { await refreshAll() }
     }
@@ -465,12 +495,13 @@ final class AppStore: ObservableObject {
         do {
             async let healthTask = api.fetchHealth()
             async let todayTask = api.fetchToday()
-            async let historyTask = api.fetchHistory(days: range)
-            async let activitiesTask = api.fetchActivities(limit: 20)
+            async let historyTask = api.fetchHistory(days: Self.historyDays(for: range))
+            async let activitiesTask = api.fetchActivities(limit: 500)
             async let notesTask = api.fetchNotes(days: 7)
+            async let insightsTask = api.fetchInsights()
 
-            let (health, today, history, activities, notes) = try await (
-                healthTask, todayTask, historyTask, activitiesTask, notesTask
+            let (health, today, history, activities, notes, insights) = try await (
+                healthTask, todayTask, historyTask, activitiesTask, notesTask, insightsTask
             )
             // Ignore a response that arrived after the user switched ranges.
             guard range == rangeDays else { return }
@@ -480,6 +511,7 @@ final class AppStore: ObservableObject {
             self.history = history
             self.activities = activities
             self.notes = notes
+            self.insights = insights
             self.latestEvaluation = today.evaluation
             self.errorMessage = nil
             self.lastRefresh = Date()
@@ -499,7 +531,7 @@ final class AppStore: ObservableObject {
         rangeDays = days
         let api = client
         do {
-            let history = try await api.fetchHistory(days: days)
+            let history = try await api.fetchHistory(days: Self.historyDays(for: days))
             guard days == rangeDays else { return }
             self.history = history
             self.errorMessage = self.health == nil ? self.errorMessage : nil
@@ -511,13 +543,17 @@ final class AppStore: ObservableObject {
 
     // MARK: Actions
 
+    /// Quick refresh of the recent window (capped at 90 days). Older history stays put.
     func sync() async {
         guard !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
         do {
-            let result = try await client.triggerSync(days: max(rangeDays, 14))
-            statusMessage = "Synced \(result.syncedDays) days · \(result.syncedActivities) activities"
+            let days = min(max(rangeDays, 14), Self.aiMaxDays)
+            let result = try await client.triggerSync(days: days)
+            let activities = result.syncedActivities
+            let extras = (result.syncedWeighIns ?? 0) > 0 ? " · \(result.syncedWeighIns ?? 0) weigh-ins" : ""
+            statusMessage = "Synced \(result.syncedDays) days · \(activities) activities\(extras)"
             await refreshAll()
         } catch is CancellationError {
             return
@@ -527,6 +563,35 @@ final class AppStore: ObservableObject {
                 errorMessage = nil
                 statusMessage = "Garmin reconnect required"
                 promptGarminLogin(reason: message, forSync: true)
+            } else {
+                errorMessage = error.errorDescription ?? error.localizedDescription
+            }
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    /// One-time / on-demand full-history backfill from Garmin Connect. Existing
+    /// local rows are merged, never deleted.
+    func backfillHistory() async {
+        guard !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        statusMessage = "Backfilling all Garmin history… this can take a minute"
+        do {
+            let result = try await client.triggerSync(full: true)
+            let days = result.totalDays ?? result.syncedDays
+            let start = result.historyStart.map { " from \(Format.shortDate(day: $0))" } ?? ""
+            let activities = result.totalActivities ?? result.syncedActivities
+            statusMessage = "History backfilled · \(days) days\(start) · \(activities) activities"
+            await refreshAll()
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            if case .server(401, let message) = error {
+                errorMessage = nil
+                statusMessage = "Garmin reconnect required to backfill history"
+                promptGarminLogin(reason: message, forSync: false)
             } else {
                 errorMessage = error.errorDescription ?? error.localizedDescription
             }
@@ -600,7 +665,7 @@ final class AppStore: ObservableObject {
         isEvaluating = true
         defer { isEvaluating = false }
         do {
-            let evaluation = try await client.runEvaluation(days: rangeDays)
+            let evaluation = try await client.runEvaluation(days: aiRangeDays)
             latestEvaluation = evaluation
             today?.evaluation = evaluation
             errorMessage = nil
@@ -760,7 +825,7 @@ final class AppStore: ObservableObject {
         let history = chatMessages.dropLast().suffix(20).map {
             ChatRequestMessage(role: $0.role.rawValue, content: $0.text)
         }
-        let days = rangeDays
+        let days = aiRangeDays
         let sessionId = chatSessionId
         let api = client
 

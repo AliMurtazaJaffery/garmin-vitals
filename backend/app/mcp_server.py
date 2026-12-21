@@ -29,17 +29,19 @@ mcp = MCPServer(
     "garmin-vitals",
     log_level="WARNING",
     instructions=(
-        "Local Garmin Vitals health dashboard backed by SQLite. "
+        "Local Garmin Vitals health dashboard archive backed by SQLite. "
         "Call get_overview first for a compact snapshot (counts, latest vitals, latest evaluation), "
-        "then get_history / get_activities / get_notes / get_latest_evaluation / list_evaluations for detail. "
-        "Actions available: add_note, sync_data, run_evaluation. "
+        "then get_history / get_insights / get_activities / get_notes / get_latest_evaluation / list_evaluations for detail. "
+        "The local archive keeps all available Garmin history (daily summaries, sleep stages, HRV, training load, etc.); "
+        "get_history(days=3650) returns the entire archive. "
+        "Actions available: add_note, sync_data (full=true backfills all history), run_evaluation. "
         "This is recovery/energy information only — never diagnose medical conditions; "
         "for persistent concerning symptoms, suggest consulting a qualified clinician."
     ),
 )
 
 
-def _clamp_days(days: int | None, default: int = 14, maximum: int = 365) -> int:
+def _clamp_days(days: int | None, default: int = 14, maximum: int = 3650) -> int:
     try:
         value = int(days) if days is not None else default
     except (TypeError, ValueError):
@@ -88,9 +90,12 @@ def get_overview() -> dict[str, Any]:
         "counts": {
             "daily_vitals": db.count_daily_vitals(),
             "activities": db.count_activities(),
+            "body_composition": db.count_body_composition(),
+            "personal_records": db.count_personal_records(),
             "notes": db.count_notes(),
             "evaluations": db.count_evaluations(),
         },
+        "archive": db.get_archive_summary(),
         "latest_vitals": latest_vitals,
         "latest_evaluation": latest_eval_summary,
     }
@@ -110,13 +115,17 @@ def get_today() -> dict[str, Any]:
 
 @mcp.tool()
 def get_history(days: int = 14, fields: str | None = None) -> list[dict[str, Any]]:
-    """Daily vitals rows for the most recent `days` (1-365), ascending by date.
+    """Daily vitals rows for the most recent `days` (1-3650; 3650 = entire archive), ascending by date.
 
     Each row includes: date, resting_hr, min_hr, max_hr, hrv_status, hrv_last_night_avg,
-    hrv_weekly_avg, body_battery_current/high/low/charged/drained, stress_avg, stress_max,
-    sleep_score, sleep_duration_sec, sleep_deep_sec, sleep_light_sec, sleep_rem_sec,
-    sleep_awake_sec, steps, calories_total, calories_active, distance_m, spo2_avg,
-    respiration_avg, vo2_max, training_readiness, raw_json, synced_at.
+    hrv_weekly_avg, hrv_five_min_high, hrv_baseline_low/high, body_battery_current/high/low/charged/drained,
+    stress_avg, stress_max, stress duration splits, sleep_score, sleep_quality, sleep_start/end,
+    sleep_duration_sec, sleep_deep_sec, sleep_light_sec, sleep_rem_sec, sleep_awake_sec,
+    sleep_need_min, sleep_avg_hr, sleep_avg_hrv, sleep_avg_respiration, skin_temp_c, sleep_bb_change,
+    steps, steps_goal, distance_m, floors_up/down, intensity_moderate/vigorous/goal,
+    calories_total/active/resting, hydration_ml, spo2_avg, respiration_avg/min/max, vo2_max,
+    training_readiness, readiness_level, readiness_feedback, acute_load, chronic_load,
+    acwr_percent, acwr_status, training_status, fitness_age, raw_json, synced_at.
 
     Pass `fields` as a comma-separated column list to slim the output, e.g.
     "date,resting_hr,hrv_last_night_avg,hrv_status,sleep_score,body_battery_current,stress_avg,steps".
@@ -130,13 +139,19 @@ def get_history(days: int = 14, fields: str | None = None) -> list[dict[str, Any
 
 
 @mcp.tool()
+def get_insights() -> dict[str, Any]:
+    """All-time archive summary, body composition / weigh-ins, personal records and race predictions."""
+    return db.get_insights()
+
+
+@mcp.tool()
 def get_activities(limit: int = 20) -> list[dict[str, Any]]:
-    """Recent activities (newest first), up to `limit` (1-200).
+    """Recent activities (newest first), up to `limit` (1-500; 500 returns all stored activities).
 
     Includes activity_id, start_time, date, name, activity_type, duration_sec, distance_m,
     avg_hr, max_hr, calories, avg_pace_sec_per_km, elevation_gain_m, raw_json, synced_at.
     """
-    capped = max(1, min(int(limit), 200))
+    capped = max(1, min(int(limit), 500))
     return db.get_recent_activities(capped)
 
 
@@ -190,17 +205,21 @@ def add_note(text: str, mood: int | None = None, energy: int | None = None, sour
 
 
 @mcp.tool()
-def sync_data(days: int = 14) -> dict[str, Any]:
+def sync_data(days: int = 14, full: bool = False) -> dict[str, Any]:
     """Sync data now from Garmin Connect using cached tokens.
 
-    `days` is clamped to 1-90. If Garmin needs a fresh sign-in, returns {ok: false, error: "..."}
-    telling the user to connect/reconnect in the Garmin Vitals app. On success returns
-    {ok: true, synced_days, synced_activities, synced_at}.
+    Normal call refreshes the last `days` (clamped to 1-3650) using Garmin range
+    endpoints. Pass `full=true` to discover the earliest available Garmin data and
+    backfill the complete archive (requires a Garmin login inside garminconnect, so
+    this can take about a minute). Existing local rows are merged, never deleted.
+    If Garmin needs a fresh sign-in, returns {ok: false, error: "..."} telling the
+    user to connect/reconnect in the Garmin Vitals app. On success returns
+    {ok: true, synced_days, synced_activities, synced_weigh_ins, ...}.
     """
     # Pick up .env edits (e.g. GARMIN_TOKEN_DIR) without restarting OpenCode.
     reload_settings()
     try:
-        result = garmin_sync.sync_garmin_data(max(1, min(int(days), 90)))
+        result = garmin_sync.sync_garmin_data(max(1, min(int(days), 3650)), full=bool(full))
         return {"ok": True, **result}
     except garmin_sync.GarminAuthError as exc:
         return {"ok": False, "error": str(exc)}

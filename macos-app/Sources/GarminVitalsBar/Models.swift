@@ -42,6 +42,45 @@ struct DailyVitals: Codable, Identifiable, Sendable {
     let respirationAvg: Double?
     let vo2Max: Double?
     let trainingReadiness: Int?
+    // Extended history fields (added with the full-archive sync)
+    let stepsGoal: Int?
+    let floorsUp: Int?
+    let floorsDown: Int?
+    let intensityModerateMin: Int?
+    let intensityVigorousMin: Int?
+    let intensityGoalMin: Int?
+    let restingCalories: Int?
+    let stressRestSec: Int?
+    let stressLowSec: Int?
+    let stressMediumSec: Int?
+    let stressHighSec: Int?
+    let stressActivitySec: Int?
+    let hydrationMl: Int?
+    let hydrationGoalMl: Int?
+    let respirationMin: Double?
+    let respirationMax: Double?
+    let sleepQuality: String?
+    let sleepStart: String?
+    let sleepEnd: String?
+    let sleepNeedMin: Int?
+    let sleepAvgHr: Double?
+    let sleepAvgHrv: Double?
+    let sleepAvgRespiration: Double?
+    let sleepSpo2: Double?
+    let skinTempC: Double?
+    let sleepBbChange: Int?
+    let hrvFiveMinHigh: Double?
+    let hrvBaselineLow: Double?
+    let hrvBaselineHigh: Double?
+    let hrvFeedback: String?
+    let readinessLevel: String?
+    let readinessFeedback: String?
+    let acuteLoad: Double?
+    let chronicLoad: Double?
+    let acwrPercent: Double?
+    let acwrStatus: String?
+    let trainingStatus: String?
+    let fitnessAge: Double?
     let rawJson: String?
     let syncedAt: String?
 
@@ -65,6 +104,81 @@ struct ActivityRecord: Codable, Identifiable, Sendable {
     let syncedAt: String?
 
     var id: String { activityId }
+}
+
+struct BodyComposition: Codable, Identifiable, Sendable {
+    let sampleId: String
+    let calendarDate: String
+    let measuredAt: String?
+    let weightKg: Double?
+    let bmi: Double?
+    let bodyFatPct: Double?
+    let bodyWaterPct: Double?
+    let boneMassKg: Double?
+    let muscleMassKg: Double?
+    let visceralFat: Double?
+    let metabolicAge: Int?
+    let source: String?
+    let rawJson: String?
+    let syncedAt: String?
+
+    var id: String { sampleId }
+}
+
+struct PersonalRecord: Codable, Identifiable, Sendable {
+    let recordId: String
+    let typeId: Int?
+    let activityType: String?
+    let label: String
+    let value: Double?
+    let unit: String?
+    let activityId: String?
+    let activityName: String?
+    let achievedAt: String?
+    let status: String?
+    let rawJson: String?
+    let syncedAt: String?
+
+    var id: String { recordId }
+}
+
+struct RacePredictions: Codable, Sendable {
+    let date: String?
+    let time5k: Int?
+    let time10k: Int?
+    let timeHalfMarathon: Int?
+    let timeMarathon: Int?
+}
+
+struct ArchiveSummary: Codable, Sendable {
+    let totalDays: Int?
+    let firstDate: String?
+    let lastDate: String?
+    let totalSteps: Double?
+    let totalDistanceM: Double?
+    let totalCaloriesActive: Double?
+    let totalCaloriesTotal: Double?
+    let totalSleepSec: Double?
+    let sleepNights: Int?
+    let readinessDays: Int?
+    let vo2Days: Int?
+    let hrvDays: Int?
+    let totalActivities: Int?
+    let firstActivity: String?
+    let lastActivity: String?
+    let totalActivityDistanceM: Double?
+    let totalActivityDurationSec: Double?
+    let totalActivityCalories: Double?
+    let totalWeighIns: Int?
+    let totalPersonalRecords: Int?
+    let lastFullSync: String?
+}
+
+struct InsightsResponse: Codable, Sendable {
+    let archive: ArchiveSummary
+    let bodyComposition: [BodyComposition]
+    let personalRecords: [PersonalRecord]
+    let racePredictions: RacePredictions?
 }
 
 struct Evaluation: Codable, Identifiable, Sendable {
@@ -135,6 +249,13 @@ struct SyncResponse: Codable, Sendable {
     let syncedDays: Int
     let syncedActivities: Int
     let syncedAt: String
+    let syncedWeighIns: Int?
+    let syncedPersonalRecords: Int?
+    let full: Bool?
+    let historyStart: String?
+    let historyEnd: String?
+    let totalDays: Int?
+    let totalActivities: Int?
 }
 
 struct EvaluateRequest: Encodable, Sendable {
@@ -334,6 +455,65 @@ enum Format {
         guard let secondsPerKm, secondsPerKm > 0 else { return nil }
         let total = Int(secondsPerKm.rounded())
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    static func raceTime(_ seconds: Int?) -> String {
+        guard let seconds, seconds > 0 else { return "—" }
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
+        let secs = seconds % 60
+        if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, secs) }
+        return String(format: "%d:%02d", minutes, secs)
+    }
+
+    static func raceTime(_ seconds: Double?) -> String {
+        guard let seconds, seconds > 0 else { return "—" }
+        return raceTime(Int(seconds.rounded()))
+    }
+
+    static func personalRecordValue(_ record: PersonalRecord) -> String {
+        guard let value = record.value else { return "—" }
+        switch record.unit {
+        case "seconds":
+            return raceTime(value)
+        case "meters":
+            if value >= 1000 { return String(format: "%.2f km", value / 1000.0) }
+            return String(format: "%.0f m", value)
+        case "steps":
+            return "\(Int(value.rounded()).formatted(.number.grouping(.automatic))) steps"
+        case "days":
+            let days = Int(value.rounded())
+            return "\(days) day\(days == 1 ? "" : "s")"
+        case "watts":
+            return "\(Int(value.rounded())) W"
+        default:
+            return doubleText(value, digits: abs(value.rounded() - value) > 0.05 ? 1 : 0)
+        }
+    }
+
+    /// Turn Garmin enum-style strings ("FAIR", "GOOD_RECOVERY") into readable text.
+    static func displayCode(_ raw: String?) -> String {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "—" }
+        var parts = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "_").map { String($0).lowercased() }
+        if parts.count > 1, let last = parts.last, Int(last) != nil { parts.removeLast() }
+        guard !parts.isEmpty else { return "—" }
+        let text = parts.joined(separator: " ")
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    static func compactDuration(seconds: Int?) -> String {
+        guard let seconds else { return "—" }
+        if seconds <= 0 { return "0m" }
+        if seconds < 60 { return "\(seconds)s" }
+        let totalMinutes = seconds / 60
+        if totalMinutes < 60 { return "\(totalMinutes)m" }
+        return "\(totalMinutes / 60)h \(totalMinutes % 60)m"
+    }
+
+    static func hoursMinutes(fromSeconds seconds: Double?) -> String {
+        guard let seconds, seconds > 0 else { return "—" }
+        return hoursMinutes(fromSeconds: Int(seconds.rounded()))
     }
 
     static func shortDate(day: String) -> String {

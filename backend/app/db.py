@@ -49,6 +49,44 @@ CREATE TABLE IF NOT EXISTS daily_vitals (
     respiration_avg REAL,
     vo2_max REAL,
     training_readiness INTEGER,
+    steps_goal INTEGER,
+    floors_up INTEGER,
+    floors_down INTEGER,
+    intensity_moderate_min INTEGER,
+    intensity_vigorous_min INTEGER,
+    intensity_goal_min INTEGER,
+    resting_calories INTEGER,
+    stress_rest_sec INTEGER,
+    stress_low_sec INTEGER,
+    stress_medium_sec INTEGER,
+    stress_high_sec INTEGER,
+    stress_activity_sec INTEGER,
+    hydration_ml INTEGER,
+    hydration_goal_ml INTEGER,
+    respiration_min REAL,
+    respiration_max REAL,
+    sleep_quality TEXT,
+    sleep_start TEXT,
+    sleep_end TEXT,
+    sleep_need_min INTEGER,
+    sleep_avg_hr REAL,
+    sleep_avg_hrv REAL,
+    sleep_avg_respiration REAL,
+    sleep_spo2 REAL,
+    skin_temp_c REAL,
+    sleep_bb_change INTEGER,
+    hrv_five_min_high REAL,
+    hrv_baseline_low REAL,
+    hrv_baseline_high REAL,
+    hrv_feedback TEXT,
+    readiness_level TEXT,
+    readiness_feedback TEXT,
+    acute_load REAL,
+    chronic_load REAL,
+    acwr_percent REAL,
+    acwr_status TEXT,
+    training_status TEXT,
+    fitness_age REAL,
     raw_json TEXT,
     synced_at TEXT NOT NULL
 );
@@ -94,11 +132,95 @@ CREATE TABLE IF NOT EXISTS notes (
     text TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS body_composition (
+    sample_id TEXT PRIMARY KEY,
+    calendar_date TEXT NOT NULL,
+    measured_at TEXT,
+    weight_kg REAL,
+    bmi REAL,
+    body_fat_pct REAL,
+    body_water_pct REAL,
+    bone_mass_kg REAL,
+    muscle_mass_kg REAL,
+    visceral_fat REAL,
+    metabolic_age INTEGER,
+    source TEXT,
+    raw_json TEXT,
+    synced_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS personal_records (
+    record_id TEXT PRIMARY KEY,
+    type_id INTEGER,
+    activity_type TEXT,
+    label TEXT NOT NULL,
+    value REAL,
+    unit TEXT,
+    activity_id TEXT,
+    activity_name TEXT,
+    achieved_at TEXT,
+    status TEXT,
+    raw_json TEXT,
+    synced_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_activities_start_time ON activities (start_time DESC);
 CREATE INDEX IF NOT EXISTS idx_activities_date ON activities (date);
 CREATE INDEX IF NOT EXISTS idx_evaluations_created_at ON evaluations (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notes_date ON notes (date);
+CREATE INDEX IF NOT EXISTS idx_body_composition_date ON body_composition (calendar_date);
+CREATE INDEX IF NOT EXISTS idx_personal_records_type ON personal_records (type_id);
 """
+
+# Columns added after the initial release. ``init_db`` adds any missing ones to
+# existing databases with idempotent ``ALTER TABLE`` statements so upgrading
+# never loses history.
+DAILY_VITALS_COLUMN_TYPES: dict[str, str] = {
+    "steps_goal": "INTEGER",
+    "floors_up": "INTEGER",
+    "floors_down": "INTEGER",
+    "intensity_moderate_min": "INTEGER",
+    "intensity_vigorous_min": "INTEGER",
+    "intensity_goal_min": "INTEGER",
+    "resting_calories": "INTEGER",
+    "stress_rest_sec": "INTEGER",
+    "stress_low_sec": "INTEGER",
+    "stress_medium_sec": "INTEGER",
+    "stress_high_sec": "INTEGER",
+    "stress_activity_sec": "INTEGER",
+    "hydration_ml": "INTEGER",
+    "hydration_goal_ml": "INTEGER",
+    "respiration_min": "REAL",
+    "respiration_max": "REAL",
+    "sleep_quality": "TEXT",
+    "sleep_start": "TEXT",
+    "sleep_end": "TEXT",
+    "sleep_need_min": "INTEGER",
+    "sleep_avg_hr": "REAL",
+    "sleep_avg_hrv": "REAL",
+    "sleep_avg_respiration": "REAL",
+    "sleep_spo2": "REAL",
+    "skin_temp_c": "REAL",
+    "sleep_bb_change": "INTEGER",
+    "hrv_five_min_high": "REAL",
+    "hrv_baseline_low": "REAL",
+    "hrv_baseline_high": "REAL",
+    "hrv_feedback": "TEXT",
+    "readiness_level": "TEXT",
+    "readiness_feedback": "TEXT",
+    "acute_load": "REAL",
+    "chronic_load": "REAL",
+    "acwr_percent": "REAL",
+    "acwr_status": "TEXT",
+    "training_status": "TEXT",
+    "fitness_age": "REAL",
+}
 
 DAILY_VITALS_FIELDS: tuple[str, ...] = (
     "resting_hr",
@@ -128,6 +250,74 @@ DAILY_VITALS_FIELDS: tuple[str, ...] = (
     "respiration_avg",
     "vo2_max",
     "training_readiness",
+    "steps_goal",
+    "floors_up",
+    "floors_down",
+    "intensity_moderate_min",
+    "intensity_vigorous_min",
+    "intensity_goal_min",
+    "resting_calories",
+    "stress_rest_sec",
+    "stress_low_sec",
+    "stress_medium_sec",
+    "stress_high_sec",
+    "stress_activity_sec",
+    "hydration_ml",
+    "hydration_goal_ml",
+    "respiration_min",
+    "respiration_max",
+    "sleep_quality",
+    "sleep_start",
+    "sleep_end",
+    "sleep_need_min",
+    "sleep_avg_hr",
+    "sleep_avg_hrv",
+    "sleep_avg_respiration",
+    "sleep_spo2",
+    "skin_temp_c",
+    "sleep_bb_change",
+    "hrv_five_min_high",
+    "hrv_baseline_low",
+    "hrv_baseline_high",
+    "hrv_feedback",
+    "readiness_level",
+    "readiness_feedback",
+    "acute_load",
+    "chronic_load",
+    "acwr_percent",
+    "acwr_status",
+    "training_status",
+    "fitness_age",
+    "raw_json",
+)
+
+BODY_COMPOSITION_FIELDS: tuple[str, ...] = (
+    "sample_id",
+    "calendar_date",
+    "measured_at",
+    "weight_kg",
+    "bmi",
+    "body_fat_pct",
+    "body_water_pct",
+    "bone_mass_kg",
+    "muscle_mass_kg",
+    "visceral_fat",
+    "metabolic_age",
+    "source",
+    "raw_json",
+)
+
+PERSONAL_RECORD_FIELDS: tuple[str, ...] = (
+    "record_id",
+    "type_id",
+    "activity_type",
+    "label",
+    "value",
+    "unit",
+    "activity_id",
+    "activity_name",
+    "achieved_at",
+    "status",
     "raw_json",
 )
 
@@ -200,6 +390,12 @@ def init_db() -> None:
     with connection() as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA_SQL)
+        # Migrate older databases in place: add any columns introduced after
+        # their daily_vitals table was first created.
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(daily_vitals)")}
+        for column, column_type in DAILY_VITALS_COLUMN_TYPES.items():
+            if column not in existing:
+                conn.execute(f"ALTER TABLE daily_vitals ADD COLUMN {column} {column_type}")
 
 
 def _json_dumps(value: Any) -> str | None:
@@ -265,12 +461,21 @@ def upsert_daily_vitals(records: list[dict[str, Any]]) -> int:
 
 
 def get_daily_vitals(days: int = 14) -> list[dict[str, Any]]:
-    """Return the most recent ``days`` daily_vitals rows, ascending by date."""
-    limit = max(1, min(int(days), 3650))
+    """Return daily_vitals rows ascending by date.
+
+    ``days > 0`` returns the most recent ``days`` rows; ``days <= 0`` returns
+    the complete archive (up to a safety cap of 10 years of days).
+    """
     with connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM daily_vitals ORDER BY date DESC LIMIT ?", (limit,)
-        ).fetchall()
+        if days is None or int(days) <= 0:
+            rows = conn.execute(
+                "SELECT * FROM daily_vitals ORDER BY date DESC LIMIT ?", (3650,)
+            ).fetchall()
+        else:
+            limit = max(1, min(int(days), 3650))
+            rows = conn.execute(
+                "SELECT * FROM daily_vitals ORDER BY date DESC LIMIT ?", (limit,)
+            ).fetchall()
     return [dict(row) for row in reversed(rows)]
 
 
@@ -331,7 +536,7 @@ def upsert_activities(records: list[dict[str, Any]]) -> int:
 
 def get_recent_activities(limit: int = 20) -> list[dict[str, Any]]:
     """Most recent activities first (descending ``start_time``)."""
-    capped = max(1, min(int(limit), 500))
+    capped = max(1, min(int(limit), 2000))
     with connection() as conn:
         rows = conn.execute(
             "SELECT * FROM activities ORDER BY start_time DESC, activity_id DESC LIMIT ?",
@@ -496,12 +701,200 @@ def get_notes(days: int = 7, limit: int = 100) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# body_composition
+# ---------------------------------------------------------------------------
+
+
+def upsert_body_composition(record: dict[str, Any]) -> None:
+    """Insert or replace one weigh-in keyed by Garmin ``samplePk``."""
+    if not record.get("sample_id") or not record.get("calendar_date"):
+        raise ValueError("body_composition record requires 'sample_id' and 'calendar_date'")
+    columns = [*BODY_COMPOSITION_FIELDS, "synced_at"]
+    values: list[Any] = []
+    for col in columns:
+        if col == "synced_at":
+            values.append(record.get("synced_at") or now_iso())
+        elif col == "raw_json":
+            values.append(_json_dumps(record.get(col)))
+        elif col == "sample_id":
+            values.append(str(record[col]))
+        else:
+            values.append(record.get(col))
+    placeholders = ", ".join("?" for _ in columns)
+    updates = ", ".join(f"{col} = excluded.{col}" for col in columns if col != "sample_id")
+    sql = (
+        f"INSERT INTO body_composition ({', '.join(columns)}) VALUES ({placeholders}) "
+        f"ON CONFLICT(sample_id) DO UPDATE SET {updates}"
+    )
+    with connection() as conn:
+        conn.execute(sql, values)
+
+
+def get_body_composition() -> list[dict[str, Any]]:
+    """All weigh-ins, oldest first (ascending by calendar date / measurement)."""
+    with connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM body_composition ORDER BY calendar_date ASC, measured_at ASC LIMIT 5000"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def count_body_composition() -> int:
+    with connection() as conn:
+        row = conn.execute("SELECT COUNT(*) AS c FROM body_composition").fetchone()
+    return int(row["c"]) if row else 0
+
+
+# ---------------------------------------------------------------------------
+# personal_records
+# ---------------------------------------------------------------------------
+
+
+def replace_personal_records(records: list[dict[str, Any]]) -> int:
+    """Replace the stored Garmin personal-record set with a freshly fetched one."""
+    columns = [*PERSONAL_RECORD_FIELDS, "synced_at"]
+    placeholders = ", ".join("?" for _ in columns)
+    sql = f"INSERT INTO personal_records ({', '.join(columns)}) VALUES ({placeholders})"
+    with connection() as conn:
+        conn.execute("DELETE FROM personal_records")
+        for record in records:
+            values: list[Any] = []
+            for col in columns:
+                if col == "synced_at":
+                    values.append(record.get("synced_at") or now_iso())
+                elif col == "raw_json":
+                    values.append(_json_dumps(record.get(col)))
+                elif col == "record_id":
+                    values.append(str(record["record_id"]))
+                else:
+                    values.append(record.get(col))
+            conn.execute(sql, values)
+    return len(records)
+
+
+def get_personal_records() -> list[dict[str, Any]]:
+    """Personal records ordered by Garmin record type then id."""
+    with connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM personal_records ORDER BY COALESCE(type_id, 9999) ASC, record_id ASC"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def count_personal_records() -> int:
+    with connection() as conn:
+        row = conn.execute("SELECT COUNT(*) AS c FROM personal_records").fetchone()
+    return int(row["c"]) if row else 0
+
+
+# ---------------------------------------------------------------------------
+# app_meta (small JSON blobs: race predictions, last full backfill, ...)
+# ---------------------------------------------------------------------------
+
+
+def set_meta(key: str, value: Any) -> None:
+    payload = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    with connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_meta (key, value, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (key, payload, now_iso()),
+        )
+
+
+def get_meta(key: str) -> Any:
+    with connection() as conn:
+        row = conn.execute("SELECT value FROM app_meta WHERE key = ?", (key,)).fetchone()
+    if not row or row["value"] is None:
+        return None
+    try:
+        return json.loads(row["value"])
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Archive summary + insights (history totals, PRs, race predictions, weight)
+# ---------------------------------------------------------------------------
+
+
+def get_archive_summary() -> dict[str, Any]:
+    """All-time totals and coverage across the local archive."""
+    with connection() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_days,
+                MIN(date) AS first_date,
+                MAX(date) AS last_date,
+                COALESCE(SUM(steps), 0) AS total_steps,
+                COALESCE(SUM(distance_m), 0) AS total_distance_m,
+                COALESCE(SUM(calories_active), 0) AS total_calories_active,
+                COALESCE(SUM(calories_total), 0) AS total_calories_total,
+                COALESCE(SUM(sleep_duration_sec), 0) AS total_sleep_sec,
+                COALESCE(SUM(CASE WHEN sleep_duration_sec IS NOT NULL AND sleep_duration_sec > 0 THEN 1 ELSE 0 END), 0) AS sleep_nights,
+                COALESCE(SUM(CASE WHEN training_readiness IS NOT NULL THEN 1 ELSE 0 END), 0) AS readiness_days,
+                COALESCE(SUM(CASE WHEN vo2_max IS NOT NULL THEN 1 ELSE 0 END), 0) AS vo2_days,
+                COALESCE(SUM(CASE WHEN hrv_last_night_avg IS NOT NULL THEN 1 ELSE 0 END), 0) AS hrv_days
+            FROM daily_vitals
+            """
+        ).fetchone()
+        acts = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_activities,
+                MIN(start_time) AS first_activity,
+                MAX(start_time) AS last_activity,
+                COALESCE(SUM(distance_m), 0) AS total_activity_distance_m,
+                COALESCE(SUM(duration_sec), 0) AS total_activity_duration_sec,
+                COALESCE(SUM(calories), 0) AS total_activity_calories
+            FROM activities
+            """
+        ).fetchone()
+        weigh_ins = conn.execute("SELECT COUNT(*) AS c FROM body_composition").fetchone()
+        records = conn.execute("SELECT COUNT(*) AS c FROM personal_records").fetchone()
+    summary = dict(row)
+    summary.update(dict(acts))
+    summary["total_weigh_ins"] = int(weigh_ins["c"]) if weigh_ins else 0
+    summary["total_personal_records"] = int(records["c"]) if records else 0
+    summary["last_full_sync"] = get_meta("last_full_sync")
+    return summary
+
+
+def _public_race_predictions() -> dict[str, Any] | None:
+    raw = get_meta("race_predictions")
+    if not isinstance(raw, dict):
+        return None
+    return {
+        "date": raw.get("calendarDate"),
+        # Keep keys without an underscore before a digit: Swift's
+        # convertFromSnakeCase maps time_5k -> time5K, not time5k.
+        "time5k": raw.get("time5K"),
+        "time10k": raw.get("time10K"),
+        "time_half_marathon": raw.get("timeHalfMarathon"),
+        "time_marathon": raw.get("timeMarathon"),
+    }
+
+
+def get_insights() -> dict[str, Any]:
+    """Everything the History & Records section needs in one response."""
+    return {
+        "archive": get_archive_summary(),
+        "body_composition": get_body_composition(),
+        "personal_records": get_personal_records(),
+        "race_predictions": _public_race_predictions(),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Cross-table helpers
 # ---------------------------------------------------------------------------
 
 
 def get_last_sync() -> str | None:
-    """Most recent ``synced_at`` timestamp across vitals and activities."""
+    """Most recent ``synced_at`` timestamp across vitals, activities and extras."""
     with connection() as conn:
         row = conn.execute(
             """
@@ -509,6 +902,10 @@ def get_last_sync() -> str | None:
                 SELECT MAX(synced_at) AS ts FROM daily_vitals
                 UNION ALL
                 SELECT MAX(synced_at) AS ts FROM activities
+                UNION ALL
+                SELECT MAX(synced_at) AS ts FROM body_composition
+                UNION ALL
+                SELECT MAX(synced_at) AS ts FROM personal_records
             )
             """
         ).fetchone()

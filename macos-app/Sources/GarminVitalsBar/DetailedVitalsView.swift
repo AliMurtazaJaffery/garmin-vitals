@@ -96,27 +96,94 @@ struct DetailedVitalsView: View {
     }
 
     private func groups(for v: DailyVitals) -> [DetailGroup] {
-        let hrv: String = {
-            guard let status = v.hrvStatus, !status.isEmpty else { return "—" }
-            return status.capitalized
+        let hrv = Format.displayCode(v.hrvStatus)
+        let hrvBaseline: String = {
+            if let low = v.hrvBaselineLow, let high = v.hrvBaselineHigh {
+                return "\(Format.doubleText(low, digits: 1))–\(Format.doubleText(high, digits: 1)) ms"
+            }
+            return "—"
         }()
         let bbCharged = v.bodyBatteryCharged.map { "+\(Format.intText($0))" } ?? "—"
         let bbDrained = v.bodyBatteryDrained.map { "−\(Format.intText($0))" } ?? "—"
         let distance = v.distanceM.map { "\(Format.doubleText($0 / 1000.0, digits: 2)) km" } ?? "—"
         let sleepScore = v.sleepScore.map { "\(Format.intText($0)) / 100" } ?? "—"
+        let sleepQuality = Format.displayCode(v.sleepQuality)
+        let sleepWindow: String = {
+            guard let start = v.sleepStart, let end = v.sleepEnd else { return "—" }
+            let startTime = Format.timeOfDay(fromISO: start) ?? "—"
+            let endTime = Format.timeOfDay(fromISO: end) ?? "—"
+            return "\(startTime)–\(endTime)"
+        }()
+        let sleepNeed = v.sleepNeedMin.map { Format.compactDuration(seconds: $0 * 60) } ?? "—"
         let readiness = v.trainingReadiness.map { "\(Format.intText($0)) / 100" } ?? "—"
+        let readinessLevel = Format.displayCode(v.readinessLevel)
+        let readinessFeedback = Format.displayCode(v.readinessFeedback)
         let battery = v.bodyBatteryCurrent.map { "\(Format.intText($0)) / 100" } ?? "—"
+        let steps: String = {
+            guard let steps = v.steps else { return "—" }
+            if let goal = v.stepsGoal, goal > 0 {
+                return "\(Format.intText(steps)) / \(Format.intText(goal))"
+            }
+            return Format.intText(steps)
+        }()
+        let intensity: String = {
+            guard v.intensityModerateMin != nil || v.intensityVigorousMin != nil else { return "—" }
+            let moderate = v.intensityModerateMin ?? 0
+            let vigorous = v.intensityVigorousMin ?? 0
+            let goal = v.intensityGoalMin.map { " / \(Format.intText($0)) goal" } ?? ""
+            return "\(Format.intText(moderate)) mod + \(Format.intText(vigorous)) vig\(goal) min"
+        }()
+        let hydration: String = {
+            guard let ml = v.hydrationMl else { return "—" }
+            if let goal = v.hydrationGoalMl, goal > 0 {
+                return "\(Format.intText(ml)) / \(Format.intText(goal)) mL"
+            }
+            return "\(Format.intText(ml)) mL"
+        }()
+        let acwr: String = {
+            guard let percent = v.acwrPercent else { return "—" }
+            let status = v.acwrStatus.map { " (\(Format.displayCode($0)))" } ?? ""
+            return "\(Format.doubleText(percent, digits: 0))%\(status)"
+        }()
+        let acwrStatus = Format.displayCode(v.acwrStatus)
+        let trainingStatus = Format.displayCode(v.trainingStatus)
+        let hrvFeedback = Format.displayCode(v.hrvFeedback)
+        let respirationRange: String = {
+            switch (v.respirationMin, v.respirationMax) {
+            case let (low?, high?):
+                return "\(Format.doubleText(low, digits: 1))–\(Format.doubleText(high, digits: 1)) br/min"
+            case let (low?, nil):
+                return "min \(Format.doubleText(low, digits: 1)) br/min"
+            case let (nil, high?):
+                return "max \(Format.doubleText(high, digits: 1)) br/min"
+            default:
+                return "—"
+            }
+        }()
 
         return [
             DetailGroup(title: "Heart & Recovery", icon: "heart.fill", items: [
                 DetailItem(label: "Resting HR", value: intUnit(v.restingHr, "bpm")),
                 DetailItem(label: "Min HR", value: intUnit(v.minHr, "bpm")),
                 DetailItem(label: "Max HR", value: intUnit(v.maxHr, "bpm")),
+                DetailItem(label: "HRV status", value: hrv),
                 DetailItem(label: "HRV last night", value: doubleUnit(v.hrvLastNightAvg, "ms")),
                 DetailItem(label: "HRV weekly avg", value: doubleUnit(v.hrvWeeklyAvg, "ms")),
-                DetailItem(label: "HRV status", value: hrv),
+                DetailItem(label: "HRV 5-min high", value: doubleUnit(v.hrvFiveMinHigh, "ms")),
+                DetailItem(label: "HRV baseline", value: hrvBaseline),
+                DetailItem(label: "HRV feedback", value: hrvFeedback),
                 DetailItem(label: "Training readiness", value: readiness),
+                DetailItem(label: "Readiness level", value: readinessLevel),
+                DetailItem(label: "Readiness feedback", value: readinessFeedback),
                 DetailItem(label: "VO₂ max", value: doubleUnit(v.vo2Max, "mL/kg/min")),
+                DetailItem(label: "Fitness age", value: doubleUnit(v.fitnessAge, "yr")),
+            ]),
+            DetailGroup(title: "Training Load", icon: "gauge.with.dots.needle.67percent", items: [
+                DetailItem(label: "Training status", value: trainingStatus),
+                DetailItem(label: "Acute load", value: Format.doubleText(v.acuteLoad, digits: 0)),
+                DetailItem(label: "Chronic load", value: Format.doubleText(v.chronicLoad, digits: 0)),
+                DetailItem(label: "ACWR", value: acwr),
+                DetailItem(label: "ACWR status", value: acwrStatus),
             ]),
             DetailGroup(title: "Energy, Stress & Activity", icon: "bolt.fill", items: [
                 DetailItem(label: "Body Battery", value: battery),
@@ -126,22 +193,42 @@ struct DetailedVitalsView: View {
                 DetailItem(label: "BB drained", value: bbDrained),
                 DetailItem(label: "Stress avg", value: Format.intText(v.stressAvg)),
                 DetailItem(label: "Stress max", value: Format.intText(v.stressMax)),
-                DetailItem(label: "Steps", value: Format.intText(v.steps)),
+                DetailItem(label: "Stress rest", value: Format.compactDuration(seconds: v.stressRestSec)),
+                DetailItem(label: "Stress low", value: Format.compactDuration(seconds: v.stressLowSec)),
+                DetailItem(label: "Stress medium", value: Format.compactDuration(seconds: v.stressMediumSec)),
+                DetailItem(label: "Stress high", value: Format.compactDuration(seconds: v.stressHighSec)),
+                DetailItem(label: "Stress activity", value: Format.compactDuration(seconds: v.stressActivitySec)),
+                DetailItem(label: "Steps", value: steps),
                 DetailItem(label: "Distance", value: distance),
+                DetailItem(label: "Floors up", value: Format.intText(v.floorsUp)),
+                DetailItem(label: "Floors down", value: Format.intText(v.floorsDown)),
+                DetailItem(label: "Intensity minutes", value: intensity),
                 DetailItem(label: "Calories active", value: intUnit(v.caloriesActive, "kcal")),
                 DetailItem(label: "Calories total", value: intUnit(v.caloriesTotal, "kcal")),
+                DetailItem(label: "Resting calories", value: intUnit(v.restingCalories, "kcal")),
+                DetailItem(label: "Hydration", value: hydration),
             ]),
             DetailGroup(title: "Sleep", icon: "moon.stars.fill", items: [
                 DetailItem(label: "Sleep score", value: sleepScore),
+                DetailItem(label: "Sleep quality", value: sleepQuality),
                 DetailItem(label: "Duration", value: Format.hoursMinutes(fromSeconds: v.sleepDurationSec)),
                 DetailItem(label: "Deep", value: Format.hoursMinutes(fromSeconds: v.sleepDeepSec)),
                 DetailItem(label: "Light", value: Format.hoursMinutes(fromSeconds: v.sleepLightSec)),
                 DetailItem(label: "REM", value: Format.hoursMinutes(fromSeconds: v.sleepRemSec)),
                 DetailItem(label: "Awake", value: Format.hoursMinutes(fromSeconds: v.sleepAwakeSec)),
+                DetailItem(label: "Sleep window", value: sleepWindow),
+                DetailItem(label: "Sleep need", value: sleepNeed),
+                DetailItem(label: "Avg HR", value: doubleUnit(v.sleepAvgHr, "bpm")),
+                DetailItem(label: "Avg HRV", value: doubleUnit(v.sleepAvgHrv, "ms")),
+                DetailItem(label: "Avg respiration", value: doubleUnit(v.sleepAvgRespiration, "br/min")),
+                DetailItem(label: "Overnight SpO₂", value: doubleUnit(v.sleepSpo2, "%")),
+                DetailItem(label: "BB change", value: v.sleepBbChange.map { "\($0 >= 0 ? "+" : "")\(Format.intText($0))" } ?? "—"),
             ]),
             DetailGroup(title: "Breathing & Oxygen", icon: "wind", items: [
                 DetailItem(label: "SpO₂ avg", value: doubleUnit(v.spo2Avg, "%")),
                 DetailItem(label: "Respiration avg", value: doubleUnit(v.respirationAvg, "br/min")),
+                DetailItem(label: "Respiration range", value: respirationRange),
+                DetailItem(label: "Skin temp", value: doubleUnit(v.skinTempC, "°C")),
             ]),
         ]
     }
@@ -154,6 +241,14 @@ struct DetailedVitalsView: View {
                 Text(Format.dayTitle(day: row.date))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color.gvText)
+                if let status = row.trainingStatus, !status.isEmpty {
+                    Text(Format.displayCode(status))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.gvGreen)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.gvGreen.opacity(0.12), in: Capsule())
+                }
                 Spacer(minLength: 0)
                 if let synced = row.syncedAt {
                     Text("Synced \(Format.timestamp(synced))")
