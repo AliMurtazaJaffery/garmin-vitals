@@ -818,14 +818,6 @@ struct CurrentValuesView: View {
                         caption: "Low – high today"
                     ),
                     ValueItem(
-                        label: "Skin temp",
-                        value: doubleUnit(v.skinTempC, "°C"),
-                        infoKey: "skin_temp",
-                        icon: "thermometer",
-                        tint: .gvRose,
-                        caption: v.skinTempC == nil ? "Not reported" : "Overnight"
-                    ),
-                    ValueItem(
                         label: "Weight",
                         value: weightText,
                         infoKey: "weight",

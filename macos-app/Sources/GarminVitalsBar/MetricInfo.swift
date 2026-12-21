@@ -177,11 +177,6 @@ enum MetricHelp {
             summary: "Nightly sleep split into Deep, Light, REM and Awake time.",
             detail: "Hover any bar to see total sleep and the exact stage breakdown for that night."
         ),
-        "skin_temp": MetricInfoItem(
-            title: "Skin temperature",
-            summary: "Overnight skin temperature deviation/reading from the watch (°C).",
-            detail: "Only recorded when the watch supports and collects it. Garmin mainly uses it for health-status baselines; available readings here are sparse."
-        ),
         // MARK: Activity
         "steps": MetricInfoItem(
             title: "Steps",
@@ -440,7 +435,6 @@ enum MetricHelp {
         "SpO₂ avg": "spo2",
         "Respiration avg": "respiration_avg",
         "Respiration range": "respiration_range",
-        "Skin temp": "skin_temp",
         "Weight": "weight",
         "BMI": "bmi",
         "Body fat": "body_fat",

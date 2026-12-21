@@ -228,7 +228,6 @@ struct DetailedVitalsView: View {
                 DetailItem(label: "SpO₂ avg", value: doubleUnit(v.spo2Avg, "%")),
                 DetailItem(label: "Respiration avg", value: doubleUnit(v.respirationAvg, "br/min")),
                 DetailItem(label: "Respiration range", value: respirationRange),
-                DetailItem(label: "Skin temp", value: doubleUnit(v.skinTempC, "°C")),
             ]),
         ]
     }
