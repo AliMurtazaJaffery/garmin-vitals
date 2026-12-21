@@ -63,7 +63,8 @@ struct HistoryArchiveView: View {
                 tint: .gvSky,
                 value: Format.intText(Int(archive.totalSteps ?? 0)),
                 unit: "steps",
-                caption: "across \(days) archived days"
+                caption: "across \(days) archived days",
+                infoKey: "steps"
             )
             ArchiveStatCard(
                 title: "Total Distance",
@@ -71,7 +72,8 @@ struct HistoryArchiveView: View {
                 tint: .gvGreen,
                 value: String(format: "%.1f", totalDistanceKm),
                 unit: "km",
-                caption: "\(totalActivities) activities · \(String(format: "%.1f", activityDistanceKm)) km"
+                caption: "\(totalActivities) activities · \(String(format: "%.1f", activityDistanceKm)) km",
+                infoKey: "distance"
             )
             ArchiveStatCard(
                 title: "Active Energy",
@@ -79,7 +81,8 @@ struct HistoryArchiveView: View {
                 tint: .gvAmber,
                 value: Format.intText(Int(archive.totalCaloriesActive ?? 0)),
                 unit: "kcal",
-                caption: "Total burn \(Format.intText(Int(archive.totalCaloriesTotal ?? 0))) kcal"
+                caption: "Total burn \(Format.intText(Int(archive.totalCaloriesTotal ?? 0))) kcal",
+                infoKey: "calories_active"
             )
             ArchiveStatCard(
                 title: "Activities",
@@ -87,7 +90,8 @@ struct HistoryArchiveView: View {
                 tint: .gvRose,
                 value: "\(totalActivities)",
                 unit: "sessions",
-                caption: "\(trained) recorded"
+                caption: "\(trained) recorded",
+                infoKey: "activities"
             )
             ArchiveStatCard(
                 title: "Avg Sleep",
@@ -95,7 +99,8 @@ struct HistoryArchiveView: View {
                 tint: .gvIndigo,
                 value: sleepNights > 0 ? Format.hoursMinutes(fromSeconds: Int(avgSleepSec)) : "—",
                 unit: nil,
-                caption: sleepNights > 0 ? "\(sleepNights) nights recorded" : "No sleep data yet"
+                caption: sleepNights > 0 ? "\(sleepNights) nights recorded" : "No sleep data yet",
+                infoKey: "avg_sleep"
             )
             ArchiveStatCard(
                 title: "Local Archive",
@@ -103,7 +108,8 @@ struct HistoryArchiveView: View {
                 tint: .gvViolet,
                 value: "\(days)",
                 unit: "days",
-                caption: archive.lastFullSync.map { "Backfilled \(Format.relative(from: $0))" } ?? "Run Backfill in Settings"
+                caption: archive.lastFullSync.map { "Backfilled \(Format.relative(from: $0))" } ?? "Run Backfill in Settings",
+                infoKey: "local_archive"
             )
         }
 
@@ -121,12 +127,15 @@ struct HistoryArchiveView: View {
 
     // MARK: Cards
 
-    private func cardHeader(_ title: String, icon: String, trailing: String = "") -> some View {
+    private func cardHeader(_ title: String, icon: String, trailing: String = "", infoKey: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Label(title.uppercased(), systemImage: icon)
                 .font(.system(size: 9.5, weight: .bold))
                 .tracking(0.8)
                 .foregroundStyle(Color.gvMuted)
+            if let infoKey {
+                MetricInfoButton(key: infoKey, size: 9)
+            }
             Spacer(minLength: 6)
             if !trailing.isEmpty {
                 Text(trailing)
@@ -144,7 +153,8 @@ struct HistoryArchiveView: View {
             cardHeader(
                 "Personal Records",
                 icon: "trophy.fill",
-                trailing: valid.isEmpty ? "" : "\(valid.count) records"
+                trailing: valid.isEmpty ? "" : "\(valid.count) records",
+                infoKey: "personal_records"
             )
             if valid.isEmpty {
                 Text("No personal records returned by Garmin yet — run a Sync.")
@@ -221,7 +231,8 @@ struct HistoryArchiveView: View {
             cardHeader(
                 "Race Predictions",
                 icon: "flag.checkered",
-                trailing: race.date.map { "As of \(Format.shortDate(day: $0))" } ?? ""
+                trailing: race.date.map { "As of \(Format.shortDate(day: $0))" } ?? "",
+                infoKey: "race_predictions"
             )
             HStack(spacing: 8) {
                 raceCell("5K", Format.raceTime(race.time5k))
@@ -278,7 +289,8 @@ struct HistoryArchiveView: View {
             cardHeader(
                 "Body & Weight",
                 icon: "scalemass.fill",
-                trailing: valid.isEmpty ? "" : "\(valid.count) weigh-ins"
+                trailing: valid.isEmpty ? "" : "\(valid.count) weigh-ins",
+                infoKey: "weight"
             )
             if let latest = valid.last {
                 let previous = valid.dropLast().last
@@ -362,6 +374,7 @@ private struct ArchiveStatCard: View {
     let value: String
     let unit: String?
     let caption: String
+    var infoKey: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -376,11 +389,16 @@ private struct ArchiveStatCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            Text(title.uppercased())
-                .font(.system(size: 9, weight: .bold))
-                .tracking(0.7)
-                .foregroundStyle(Color.gvMuted)
-                .lineLimit(1)
+            HStack(spacing: 3) {
+                Text(title.uppercased())
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.7)
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(1)
+                if let infoKey {
+                    MetricInfoButton(key: infoKey, size: 8.5)
+                }
+            }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value)
                     .font(.system(size: 19, weight: .bold))

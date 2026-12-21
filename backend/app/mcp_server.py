@@ -31,7 +31,7 @@ mcp = MCPServer(
     instructions=(
         "Local Garmin Vitals health dashboard archive backed by SQLite. "
         "Call get_overview first for a compact snapshot (counts, latest vitals, latest evaluation), "
-        "then get_history / get_insights / get_activities / get_notes / get_latest_evaluation / list_evaluations for detail. "
+        "then get_history / get_insights / get_averages / get_activities / get_notes / get_latest_evaluation / list_evaluations for detail. "
         "The local archive keeps all available Garmin history (daily summaries, sleep stages, HRV, training load, etc.); "
         "get_history(days=3650) returns the entire archive. "
         "Actions available: add_note, sync_data (full=true backfills all history), run_evaluation. "
@@ -142,6 +142,12 @@ def get_history(days: int = 14, fields: str | None = None) -> list[dict[str, Any
 def get_insights() -> dict[str, Any]:
     """All-time archive summary, body composition / weigh-ins, personal records and race predictions."""
     return db.get_insights()
+
+
+@mcp.tool()
+def get_averages() -> dict[str, Any]:
+    """Average sleep, HRV, resting HR, steps, readiness and more across 7D, 14D, 30D, 60D, 90D, 6M, 1Y and All intervals."""
+    return db.get_interval_averages()
 
 
 @mcp.tool()

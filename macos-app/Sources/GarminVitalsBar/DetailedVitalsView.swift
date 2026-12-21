@@ -270,11 +270,16 @@ struct DetailedVitalsView: View {
                     ) {
                         ForEach(group.items) { item in
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(item.label.uppercased())
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .tracking(0.6)
-                                    .foregroundStyle(Color.gvMuted)
-                                    .lineLimit(1)
+                                HStack(spacing: 3) {
+                                    Text(item.label.uppercased())
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .tracking(0.6)
+                                        .foregroundStyle(Color.gvMuted)
+                                        .lineLimit(1)
+                                    if let key = MetricHelp.key(forLabel: item.label) {
+                                        MetricInfoButton(key: key, size: 8)
+                                    }
+                                }
                                 Text(item.value)
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .monospacedDigit()

@@ -181,6 +181,46 @@ struct InsightsResponse: Codable, Sendable {
     let racePredictions: RacePredictions?
 }
 
+struct IntervalAverages: Codable, Identifiable, Sendable {
+    let days: Int
+    let label: String
+    let windowStart: String?
+    let windowEnd: String?
+    let daysRecorded: Int?
+    let firstDate: String?
+    let lastDate: String?
+    let nights: Int?
+    let avgSleepDurationSec: Double?
+    let avgSleepScore: Double?
+    let avgDeepSec: Double?
+    let avgLightSec: Double?
+    let avgRemSec: Double?
+    let avgAwakeSec: Double?
+    let avgSleepNeedMin: Double?
+    let avgSleepAvgHr: Double?
+    let avgSleepAvgHrv: Double?
+    let avgSleepBbChange: Double?
+    let avgHrvLastNight: Double?
+    let avgHrvWeekly: Double?
+    let avgRestingHr: Double?
+    let avgStress: Double?
+    let avgBodyBattery: Double?
+    let avgBodyBatteryHigh: Double?
+    let avgBodyBatteryLow: Double?
+    let avgSteps: Double?
+    let avgCaloriesActive: Double?
+    let avgTrainingReadiness: Double?
+    let avgRespiration: Double?
+    let avgVo2Max: Double?
+
+    var id: Int { days }
+}
+
+struct AveragesResponse: Codable, Sendable {
+    let endDate: String?
+    let intervals: [IntervalAverages]
+}
+
 struct Evaluation: Codable, Identifiable, Sendable {
     let id: Int?
     let createdAt: String?

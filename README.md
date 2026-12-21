@@ -49,6 +49,9 @@ garmin-vitals/
             ├── DashboardView.swift       # Expanded window with KPIs, charts, activities, AI brief, chat
             ├── HistoryCharts.swift       # Extra Swift Charts (steps, readiness, training load, weight)
             ├── HistoryRecordsView.swift  # History & Records — archive totals, PRs, race predictions, weight
+            ├── AveragesView.swift        # Averages by Interval — avg sleep & more for 7D…All
+            ├── CurrentValuesView.swift   # Current Values — complete latest snapshot per health stat
+            ├── MetricInfo.swift          # Metric explanations + reusable info-icon popover
             └── DetailedVitalsView.swift  # Daily Vitals Detail — every stored field for any day
 ```
 
@@ -100,13 +103,16 @@ Keep the backend terminal running. In a second terminal, launch the macOS menu b
 
 Once connected, the macOS app shows:
 
-- **Top bar** — `LIVE` status pill, last-synced time, history-range menu (`7D`, `14D`, `30D`, `90D`, `1Y`, `All`), **Sync**, **Evaluate**
-- **Today KPI grid** — Body Battery, Sleep Score (+ Deep/Light/REM/Awake bar and durations), HRV (+ status badge + nightly/weekly values), Resting HR (+ 7-day delta), Stress (avg/max), Steps (+ distance), Training Readiness / VO₂ Max (falls back to the latest reading in range when today has none), Calories (active/total), SpO₂ and Respiration
+- **Top bar** — `LIVE` status pill, last-synced time, history-range menu (`7D`, `14D`, `30D`, `60D`, `90D`, `6M`, `1Y`, `All`), **Sync**, **Evaluate**
+- **Today at a Glance (KPI grid)** — Body Battery, Sleep Score (+ Deep/Light/REM/Awake bar and durations), HRV (+ status badge + nightly/weekly values), Resting HR (+ 7-day delta), Stress (avg/max), Steps (+ distance), Training Readiness / VO₂ Max (falls back to the latest reading in range when today has none), Calories (active/total), SpO₂ and Respiration
+- **Averages by Interval** — a separate card per rolling interval (`7D`, `14D`, `30D`, `60D`, `90D`, `6M`, `1Y`, `All`) showing **average sleep per night**, sleep score, average Deep/REM, Sleep need, overnight HR, HRV, resting HR, steps and training readiness. Averages are computed from the local SQLite archive over recorded nights; the interval matching the top range menu is highlighted.
+- **Current Values** — a complete snapshot of the latest recorded reading for every health stat, grouped into Recovery & Training, Sleep, Activity & Energy, and Cardio/Oxygen/Body (including readiness feedback, training status, acute/chronic load, ACWR, sleep window/need, hydration, weight/BMI, runtime fields). Every value shows `—` gracefully when not reported.
+- **Info icons everywhere** — every health stat (KPI cards, Averages cards, Current Values rows, Daily Vitals Detail items, chart titles, archive/record cards and the menu bar popover) has a small `ⓘ` button with a plain-language explanation of what the value means and how to read the number (e.g. Body Battery 0–100, HRV ms vs baseline, stress zones, sleep stages, ACWR, VO₂ max).
 - **AI Recovery Brief** — readiness badge (`Push` / `Steady` / `Recover`), summary, Observations, Recommendations, provider/model + timestamp — written by your OpenCode Go model (when no key is connected, this section shows an **Add OpenCode Go key** button instead)
 - **Ask Garmin Vitals chat** — open the dashboard's chat panel (or **Ask AI** in the menu bar popover) and ask questions about your data; answers stream in live using the same OpenCode Go key/model. See [Ask AI chat (OpenCode Go)](#ask-ai-chat-opencode-go).
-- **Trends** — native Swift Charts across the selected range: HRV & Resting HR, Body Battery & Stress, stacked Sleep Stages, daily Steps, Sleep Score & Training Readiness, Training Load (acute vs chronic) and Weight
+- **Trends** — native Swift Charts across the selected range: HRV & Resting HR, Body Battery & Stress, stacked Sleep Stages (**hover any bar to see total sleep**, score and exact stage breakdown), daily Steps, Sleep Score & Training Readiness, Training Load (acute vs chronic) and Weight
 - **History & Records** — all-time archive totals (steps, distance, active energy, activities, average sleep), Garmin **Personal Records**, **Race Predictions**, and **Body & Weight** history
-- **Daily Vitals Detail** — pick any day in the selected range to see every stored Garmin field in grouped panels: resting/min/max HR, HRV status + last-night/weekly/5-min-high averages + baseline range + feedback, Body Battery current/high/low/charged/drained, stress avg/max + duration breakdown, steps vs goal, distance, floors, intensity minutes, active/total/resting calories, hydration, sleep score/quality/window/need/duration/deep/light/REM/awake + overnight HR/HRV/respiration/SpO₂/BB change, respiration avg/range, training readiness/level/feedback, VO₂ max, fitness age, training status, acute/chronic load and ACWR (missing fields show `—`).
+- **Daily Vitals Detail** — pick any day in the selected range to see every stored Garmin field in grouped panels: resting/min/max HR, HRV status + last-night/weekly/5-min-high averages + baseline range + feedback, Body Battery current/high/low/charged/drained, stress avg/max + duration breakdown, steps vs goal, distance, floors, intensity minutes, active/total/resting calories, hydration, sleep score/quality/window/need/duration/deep/light/REM/awake + overnight HR/HRV/respiration/SpO₂/BB change, respiration avg/range, training readiness/level/feedback, VO₂ max, fitness age, training status, acute/chronic load and ACWR (missing fields show `—`; each item has its own info icon).
 - **Activities** — every synced Garmin activity in your archive (runs, walks, rides, strength, tennis, swimming, etc.) with start time, distance, duration, pace, avg HR, max HR, calories and elevation
 - **Quick Note** — one-line input + mood/energy pills (1–5) posting to `POST /api/notes`
 
@@ -127,7 +133,7 @@ swift run
 
 - A heart icon with a compact number (Body Battery, or resting HR) appears in the menu bar.
 - Click it to open the 340 pt popover: 2×2 KPI grid (Body Battery, Sleep Score, HRV, Stress) + Resting HR & Steps row, mini AI readiness strip, and buttons: **Sync**, **Evaluate**, **Open Dashboard**, and **Quit** in the footer.
-- **Open Dashboard** opens the full window (min 760×540) with the history-range menu (`7D` through `All`), KPI cards, the AI brief, Swift Charts (HRV & Resting HR, Body Battery & Stress, Sleep Stages, Steps, Sleep Score & Readiness, Training Load, Weight), a **History & Records** panel (archive totals, personal records, race predictions, body/weight history), a **Daily Vitals Detail** panel (day picker + every stored Garmin field), the full activity archive (time, distance, duration, pace, avg/max HR, calories, elevation) and a quick-note composer.
+- **Open Dashboard** opens the full window (min 760×540) with the history-range menu (`7D` through `All`), KPI cards, **Averages by Interval**, **Current Values**, the AI brief, Swift Charts (HRV & Resting HR, Body Battery & Stress, Sleep Stages with hover total sleep, Steps, Sleep Score & Readiness, Training Load, Weight), a **History & Records** panel (archive totals, personal records, race predictions, body/weight history), a **Daily Vitals Detail** panel (day picker + every stored Garmin field), the full activity archive (time, distance, duration, pace, avg/max HR, calories, elevation) and a quick-note composer — all with info icons explaining every metric.
 - The gear icon opens a **Settings sheet** where you can change the backend URL (default `http://127.0.0.1:8000`), see the local archive coverage, and press **Backfill All Garmin History** to pull every available day, weigh-in, personal record, race prediction and activity. The URL is persisted in `UserDefaults`.
 - **Garmin account, entirely in the UI:** the footer's **Garmin / Connect Garmin** button (and the person icon in the dashboard) opens a sign-in sheet for your Garmin email + password, followed by a verification-code step when Garmin asks for MFA. If **Sync** fails because the token expired, the sheet opens automatically and retries the sync after you sign in. No Terminal or CLI login is ever required. When no token is saved, a "Garmin not connected" banner offers **Connect**.
 - **Ask Garmin Vitals chat:** a chat panel in the dashboard with streaming replies, suggested prompts (sleep, readiness, training, HRV/stress), a **model dropdown pill** (click it at the top of the chat — or in the AI Recovery Brief header — to switch models instantly) + Go-usage badge, Stop/Clear controls and inline errors. If OpenCode Go isn't connected, it shows a **Connect OpenCode Go** button that opens a sheet (API key + model picker + usage meters, plus **Open OpenCode Console** and **Disconnect**). The popover's **Ask AI about your data** button opens the dashboard and focuses the chat input.
@@ -455,6 +461,7 @@ The `mcp` Python package is in `backend/requirements.txt` (re-run `pip install -
 | `get_today` | Latest day's vitals + today's notes + latest evaluation (same as `GET /api/today`). |
 | `get_history` (`days`, optional `fields`) | Daily vitals, ascending by date (1–3650 days; 3650 returns the entire archive). Pass `fields` to slim columns for context. |
 | `get_insights` | All-time archive totals, body composition, personal records and race predictions. |
+| `get_averages` | Average sleep, sleep score, HRV, resting HR, steps, readiness and more for 7D/14D/30D/60D/90D/6M/1Y/All intervals. |
 | `get_activities` (`limit`) | Activities with distance, pace, HR, calories, elevation (up to 500 — all stored activities). |
 | `get_notes` (`days`) | Recent notes with mood/energy/source/text. |
 | `get_latest_evaluation` / `list_evaluations` | Stored AI evaluations. |
@@ -491,6 +498,7 @@ All responses are JSON. The server binds to `127.0.0.1:8000` by default (`HOST`/
 | `GET /api/history?days=14` | Array of `daily_vitals` ordered ascending by date (any `days` 1–3650, or `days=0` for the entire local archive). |
 | `GET /api/activities?limit=20` | Recent activities ordered descending by `start_time` (default 50, up to 2000 — `limit=500` returns all stored activities). |
 | `GET /api/insights` | `{ archive, body_composition, personal_records, race_predictions }`: all-time totals/coverage, weigh-ins, Garmin personal records and predicted race times. |
+| `GET /api/averages` | Average sleep duration/score/stages, overnight HR/HRV, resting HR, steps, readiness and more for each rolling interval (`7D`, `14D`, `30D`, `60D`, `90D`, `6M`, `1Y`, `All`) computed from the local archive. |
 | `POST /api/sync?days=14` | Range sync for the last `days` from Garmin Connect using cached tokens, merged into SQLite. Add `full=true` to discover and backfill the earliest available Garmin data (daily summaries, sleep, HRV, readiness, training status/load, health status, body composition, PRs, race predictions, all activities). Returns `{ synced_days, synced_activities, synced_weigh_ins, synced_personal_records, synced_at, full, history_start, history_end, total_days, total_activities }`. Returns **401** when the Garmin token is missing/expired so the app can prompt for sign-in. |
 | `POST /api/evaluate` | Body: `{ "days": 7 }`. Runs the configured LLM on vitals + up to 10 activities + notes, saves it in `evaluations`, and returns it. |
 | `GET /api/evaluations/latest` | Most recent evaluation row (with parsed `observations`/`recommendations` arrays), or `null`. |
@@ -514,6 +522,7 @@ curl "http://127.0.0.1:8000/api/history?days=14"
 curl "http://127.0.0.1:8000/api/history?days=0"      # entire local archive
 curl "http://127.0.0.1:8000/api/activities?limit=500"
 curl http://127.0.0.1:8000/api/insights
+curl http://127.0.0.1:8000/api/averages
 
 # Sync from Garmin Connect (401 = reconnect needed; connect via the app or /api/garmin/login)
 curl -X POST "http://127.0.0.1:8000/api/sync?days=14"
@@ -706,7 +715,7 @@ Hooks kept clean for future phases:
 - Quick endpoint smoke test while the server runs:
 
   ```bash
-  for path in /api/health /api/today "/api/history?days=14" "/api/history?days=0" "/api/activities?limit=500" /api/insights /api/evaluations/latest "/api/notes?days=7"; do
+  for path in /api/health /api/today "/api/history?days=14" "/api/history?days=0" "/api/activities?limit=500" /api/insights /api/averages /api/evaluations/latest "/api/notes?days=7"; do
     echo "== $path"; curl -s "http://127.0.0.1:8000$path" | head -c 300; echo
   done
   curl -s -X POST "http://127.0.0.1:8000/api/sync?days=14"; echo

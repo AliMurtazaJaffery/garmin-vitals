@@ -164,6 +164,12 @@ def insights() -> dict:
     return db.get_insights()
 
 
+@app.get("/api/averages")
+def averages() -> dict:
+    """Average sleep/health metrics per interval (7D, 14D, 30D, 60D, 90D, 6M, 1Y, All)."""
+    return db.get_interval_averages()
+
+
 @app.get("/api/garmin/status")
 def garmin_status() -> dict:
     """Non-secret Garmin connection state for the app's account screen."""

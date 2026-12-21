@@ -863,6 +863,93 @@ def get_archive_summary() -> dict[str, Any]:
     return summary
 
 
+AVERAGE_INTERVALS: tuple[tuple[int, str], ...] = (
+    (7, "7D"),
+    (14, "14D"),
+    (30, "30D"),
+    (60, "60D"),
+    (90, "90D"),
+    (180, "6M"),
+    (365, "1Y"),
+    (0, "All"),
+)
+
+_AVERAGE_SELECT = """
+    SELECT
+        COUNT(*) AS days_recorded,
+        MIN(date) AS first_date,
+        MAX(date) AS last_date,
+        COALESCE(SUM(CASE WHEN sleep_duration_sec > 0 THEN 1 ELSE 0 END), 0) AS nights,
+        AVG(CASE WHEN sleep_duration_sec > 0 THEN sleep_duration_sec END) AS avg_sleep_duration_sec,
+        AVG(sleep_score) AS avg_sleep_score,
+        AVG(CASE WHEN sleep_duration_sec > 0 THEN sleep_deep_sec END) AS avg_deep_sec,
+        AVG(CASE WHEN sleep_duration_sec > 0 THEN sleep_light_sec END) AS avg_light_sec,
+        AVG(CASE WHEN sleep_duration_sec > 0 THEN sleep_rem_sec END) AS avg_rem_sec,
+        AVG(CASE WHEN sleep_duration_sec > 0 THEN sleep_awake_sec END) AS avg_awake_sec,
+        AVG(sleep_need_min) AS avg_sleep_need_min,
+        AVG(sleep_avg_hr) AS avg_sleep_avg_hr,
+        AVG(sleep_avg_hrv) AS avg_sleep_avg_hrv,
+        AVG(sleep_bb_change) AS avg_sleep_bb_change,
+        AVG(hrv_last_night_avg) AS avg_hrv_last_night,
+        AVG(hrv_weekly_avg) AS avg_hrv_weekly,
+        AVG(resting_hr) AS avg_resting_hr,
+        AVG(stress_avg) AS avg_stress,
+        AVG(body_battery_current) AS avg_body_battery,
+        AVG(body_battery_high) AS avg_body_battery_high,
+        AVG(body_battery_low) AS avg_body_battery_low,
+        AVG(steps) AS avg_steps,
+        AVG(calories_active) AS avg_calories_active,
+        AVG(training_readiness) AS avg_training_readiness,
+        AVG(respiration_avg) AS avg_respiration,
+        AVG(vo2_max) AS avg_vo2_max
+    FROM daily_vitals
+"""
+
+
+def _round_averages(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    data = dict(row)
+    for key, value in data.items():
+        if key in {"days_recorded", "nights", "first_date", "last_date"}:
+            continue
+        if isinstance(value, float):
+            data[key] = round(value, 2)
+    data["days_recorded"] = int(data.get("days_recorded") or 0)
+    data["nights"] = int(data.get("nights") or 0)
+    return data
+
+
+def get_interval_averages() -> dict[str, Any]:
+    """Average health metrics for 7D/14D/30D/60D/90D/6M/1Y and the full archive."""
+    end = date.today()
+    today_iso = end.isoformat()
+    intervals: list[dict[str, Any]] = []
+    with connection() as conn:
+        for days, label in AVERAGE_INTERVALS:
+            if days <= 0:
+                row = conn.execute(_AVERAGE_SELECT).fetchone()
+                window_start = None
+            else:
+                start_iso = (end - timedelta(days=days - 1)).isoformat()
+                row = conn.execute(
+                    _AVERAGE_SELECT + " WHERE date >= ? AND date <= ?",
+                    (start_iso, today_iso),
+                ).fetchone()
+                window_start = start_iso
+            item = _round_averages(row) if row is not None else {"days_recorded": 0, "nights": 0}
+            if window_start is None:
+                window_start = item.get("first_date")
+            intervals.append(
+                {
+                    "days": days,
+                    "label": label,
+                    "window_start": window_start,
+                    "window_end": today_iso,
+                    **item,
+                }
+            )
+    return {"end_date": today_iso, "intervals": intervals}
+
+
 def _public_race_predictions() -> dict[str, Any] | None:
     raw = get_meta("race_predictions")
     if not isinstance(raw, dict):

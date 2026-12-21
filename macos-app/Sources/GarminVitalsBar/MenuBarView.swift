@@ -180,15 +180,19 @@ struct MetricTile: View {
     var unit: String? = nil
     var subtitle: String? = nil
     var tint: Color = .gvSky
+    var infoKey: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(title.uppercased())
                     .font(.system(size: 9, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(Color.gvMuted)
                     .lineLimit(1)
+                if let infoKey {
+                    MetricInfoButton(key: infoKey, size: 8.5)
+                }
                 Spacer(minLength: 3)
                 Image(systemName: systemImage)
                     .font(.system(size: 10.5, weight: .semibold))
@@ -401,7 +405,8 @@ struct MenuBarView: View {
                 value: Format.intText(v?.bodyBatteryCurrent),
                 unit: v?.bodyBatteryCurrent == nil ? nil : "/100",
                 subtitle: batterySubtitle,
-                tint: batteryTint
+                tint: batteryTint,
+                infoKey: "body_battery"
             )
             MetricTile(
                 title: "Sleep Score",
@@ -409,7 +414,8 @@ struct MenuBarView: View {
                 value: Format.intText(v?.sleepScore),
                 unit: v?.sleepScore == nil ? nil : "/100",
                 subtitle: sleepSubtitle,
-                tint: .gvIndigo
+                tint: .gvIndigo,
+                infoKey: "sleep_score"
             )
             MetricTile(
                 title: "HRV",
@@ -417,7 +423,8 @@ struct MenuBarView: View {
                 value: Format.doubleText(hrv, digits: hrvDigits),
                 unit: hrv == nil ? nil : "ms",
                 subtitle: hrvSubtitle,
-                tint: .gvRose
+                tint: .gvRose,
+                infoKey: "hrv"
             )
             MetricTile(
                 title: "Stress",
@@ -425,7 +432,8 @@ struct MenuBarView: View {
                 value: Format.intText(v?.stressAvg),
                 unit: v?.stressAvg == nil ? nil : "avg",
                 subtitle: stressSubtitle,
-                tint: .gvAmber
+                tint: .gvAmber,
+                infoKey: "stress"
             )
         }
     }
@@ -437,18 +445,20 @@ struct MenuBarView: View {
                 title: "Resting HR",
                 value: v?.restingHr.map { "\($0) bpm" } ?? "—",
                 icon: "waveform.path.ecg",
-                tint: .gvRose
+                tint: .gvRose,
+                infoKey: "resting_hr"
             )
             inlineStat(
                 title: "Steps",
                 value: v?.steps.map { $0.formatted() } ?? "—",
                 icon: "figure.walk",
-                tint: .gvSky
+                tint: .gvSky,
+                infoKey: "steps"
             )
         }
     }
 
-    private func inlineStat(title: String, value: String, icon: String, tint: Color) -> some View {
+    private func inlineStat(title: String, value: String, icon: String, tint: Color, infoKey: String? = nil) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: 11, weight: .semibold))
@@ -456,10 +466,15 @@ struct MenuBarView: View {
                 .frame(width: 24, height: 24)
                 .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             VStack(alignment: .leading, spacing: 0) {
-                Text(title.uppercased())
-                    .font(.system(size: 8.5, weight: .bold))
-                    .tracking(0.7)
-                    .foregroundStyle(Color.gvMuted)
+                HStack(spacing: 3) {
+                    Text(title.uppercased())
+                        .font(.system(size: 8.5, weight: .bold))
+                        .tracking(0.7)
+                        .foregroundStyle(Color.gvMuted)
+                    if let infoKey {
+                        MetricInfoButton(key: infoKey, size: 8)
+                    }
+                }
                 Text(value)
                     .font(.system(size: 12.5, weight: .semibold))
                     .monospacedDigit()

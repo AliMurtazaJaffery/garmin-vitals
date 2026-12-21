@@ -1,0 +1,479 @@
+// MetricInfo.swift
+// Plain-language explanations for every health metric shown in the app, plus a
+// small reusable info button that reveals the explanation in a popover/tooltip.
+// Informational only — not medical advice.
+
+import SwiftUI
+
+struct MetricInfoItem {
+    let title: String
+    let summary: String
+    let detail: String?
+}
+
+enum MetricHelp {
+    static let items: [String: MetricInfoItem] = [
+        // MARK: Body Battery & energy
+        "body_battery": MetricInfoItem(
+            title: "Body Battery",
+            summary: "Garmin's 0–100 estimate of your current energy reserve.",
+            detail: "It rises while you rest and sleep and falls with stress, activity and poor recovery, using HRV, resting heart rate, sleep and stress. Rough guide: 70–100 high, 30–69 moderate, below 30 low. Trends matter more than a single reading."
+        ),
+        "body_battery_high": MetricInfoItem(
+            title: "Body Battery high",
+            summary: "The highest Body Battery level reached during the day (0–100).",
+            detail: "Usually reached after a good night's sleep or a restful period."
+        ),
+        "body_battery_low": MetricInfoItem(
+            title: "Body Battery low",
+            summary: "The lowest Body Battery level reached during the day (0–100).",
+            detail: "Shows how drained you became before recharging."
+        ),
+        "body_battery_charged": MetricInfoItem(
+            title: "Body Battery charged",
+            summary: "Total Body Battery points gained during the day from rest and sleep.",
+            detail: "Charging mostly happens overnight; daytime rest adds smaller amounts."
+        ),
+        "body_battery_drained": MetricInfoItem(
+            title: "Body Battery drained",
+            summary: "Total Body Battery points spent during the day on activity and stress.",
+            detail: "High stress and intense workouts drain more points."
+        ),
+        "sleep_bb_change": MetricInfoItem(
+            title: "Body Battery change (sleep)",
+            summary: "How many Body Battery points you gained overnight while sleeping.",
+            detail: "A larger positive number means sleep restored more energy."
+        ),
+        // MARK: Heart & HRV
+        "resting_hr": MetricInfoItem(
+            title: "Resting heart rate",
+            summary: "Your heart rate at rest, in beats per minute (bpm).",
+            detail: "Measured during quiet rest or sleep. A lower value generally reflects better cardiovascular fitness and recovery; a rise above your normal baseline can signal fatigue, stress, illness or dehydration."
+        ),
+        "min_hr": MetricInfoItem(
+            title: "Minimum heart rate",
+            summary: "The lowest heart rate recorded during the day (bpm).",
+            detail: "Usually occurs during deep rest or sleep."
+        ),
+        "max_hr": MetricInfoItem(
+            title: "Maximum heart rate",
+            summary: "The highest heart rate recorded during the day (bpm).",
+            detail: "Usually during exercise or a stressful moment. It differs from your age-predicted maximum heart rate."
+        ),
+        "hrv": MetricInfoItem(
+            title: "Heart Rate Variability (HRV)",
+            summary: "The variation in time between heartbeats, in milliseconds (ms).",
+            detail: "Usually measured overnight. Higher HRV generally suggests good recovery and a balanced nervous system, but compare it with your own baseline rather than someone else's. Garmin labels it Balanced, Unbalanced, Low or Poor."
+        ),
+        "hrv_status": MetricInfoItem(
+            title: "HRV status",
+            summary: "Garmin's assessment of your overnight HRV against your personal baseline.",
+            detail: "Balanced means within your normal range; Unbalanced or Low means below it, which can follow hard training, stress, poor sleep or illness. It needs about 3 weeks of overnight wear to establish a baseline."
+        ),
+        "hrv_last_night": MetricInfoItem(
+            title: "HRV last night",
+            summary: "Average HRV during the most recent night, in milliseconds (ms).",
+            detail: "This is the nightly value behind your HRV status."
+        ),
+        "hrv_weekly": MetricInfoItem(
+            title: "HRV weekly average",
+            summary: "The 7-day rolling average of your overnight HRV (ms).",
+            detail: "Smooths out night-to-night noise so you can see the trend."
+        ),
+        "hrv_five_min_high": MetricInfoItem(
+            title: "HRV 5-minute high",
+            summary: "The highest 5-minute HRV average recorded overnight (ms).",
+            detail: "Peak HRV during the night; useful along with the overnight average."
+        ),
+        "hrv_baseline": MetricInfoItem(
+            title: "HRV baseline",
+            summary: "Your personal balanced HRV range (low–high, in ms).",
+            detail: "Garmin builds this from your recent weeks of overnight HRV. The nightly value is compared with this range to produce your HRV status."
+        ),
+        "hrv_feedback": MetricInfoItem(
+            title: "HRV feedback",
+            summary: "Garmin's short interpretation of last night's HRV.",
+            detail: "For example 'HRV balanced' or a note that HRV is below your baseline."
+        ),
+        // MARK: Stress
+        "stress": MetricInfoItem(
+            title: "Stress",
+            summary: "Garmin's 0–100 stress level based on heart-rate variability.",
+            detail: "0–25 is rest, 26–50 low, 51–75 medium and 76–100 high. Physical activity also raises stress readings, so use the daily pattern and trend rather than one number."
+        ),
+        "stress_max": MetricInfoItem(
+            title: "Peak stress",
+            summary: "The highest stress level reached during the day (0–100).",
+            detail: "A brief peak can come from exercise or a tense moment."
+        ),
+        "stress_breakdown": MetricInfoItem(
+            title: "Stress breakdown",
+            summary: "Time spent in rest, low, medium, high and activity stress zones.",
+            detail: "Rest stress is time at 0–25 (recovery); low is 26–50; medium 51–75; high 76–100. Activity shows time where movement raised your heart rate."
+        ),
+        // MARK: Sleep
+        "sleep_score": MetricInfoItem(
+            title: "Sleep score",
+            summary: "Garmin's 0–100 rating of last night's sleep quality.",
+            detail: "It combines sleep duration, sleep stages (deep, light, REM), awake time during the night, and sleep stress/restfulness. Roughly: 80–100 excellent, 60–79 good/fair, below 60 poor."
+        ),
+        "sleep_quality": MetricInfoItem(
+            title: "Sleep quality",
+            summary: "The word Garmin uses for your sleep score band (Excellent, Good, Fair, Poor).",
+            detail: "It is a simpler label for the same 0–100 sleep score."
+        ),
+        "sleep_duration": MetricInfoItem(
+            title: "Sleep duration",
+            summary: "Total time asleep last night (excludes awake time in bed).",
+            detail: "Most adults do best with 7–9 hours, but individual needs vary. Your Sleep Need is Garmin's personal daily target."
+        ),
+        "sleep_need": MetricInfoItem(
+            title: "Sleep need",
+            summary: "Garmin's personal estimate of how much sleep you need.",
+            detail: "It adjusts your baseline using recent training load, HRV status, stress and sleep history."
+        ),
+        "sleep_window": MetricInfoItem(
+            title: "Sleep window",
+            summary: "When you went to sleep and when you woke up.",
+            detail: "Useful for spotting late bedtimes or irregular schedules alongside duration and quality."
+        ),
+        "deep_sleep": MetricInfoItem(
+            title: "Deep sleep",
+            summary: "Time spent in deep sleep (slow-wave sleep).",
+            detail: "Physically restorative; the body prioritises it after hard training. Typical adult share is roughly 13–23% of sleep, and it declines with age — compare with your own trend."
+        ),
+        "light_sleep": MetricInfoItem(
+            title: "Light sleep",
+            summary: "Time spent in light sleep (the largest share of most nights).",
+            detail: "Acts as a bridge between deep sleep, REM and brief awakenings."
+        ),
+        "rem_sleep": MetricInfoItem(
+            title: "REM sleep",
+            summary: "Time spent in rapid-eye-movement sleep, linked to memory and mood.",
+            detail: "Typical adult share is about 20–25% of sleep; it tends to be longer in the later part of the night."
+        ),
+        "awake_sleep": MetricInfoItem(
+            title: "Awake time",
+            summary: "Time spent awake after falling asleep.",
+            detail: "Brief awakenings are normal. More awake time lowers sleep efficiency and your sleep score."
+        ),
+        "sleep_avg_hr": MetricInfoItem(
+            title: "Average overnight heart rate",
+            summary: "Average heart rate while you slept (bpm).",
+            detail: "Usually lower than daytime heart rate. A noticeable rise can follow late meals, alcohol, stress or hard training."
+        ),
+        "sleep_avg_hrv": MetricInfoItem(
+            title: "Average overnight HRV",
+            summary: "The average HRV recorded during sleep (ms).",
+            detail: "The main HRV number Garmin uses for your nightly HRV status."
+        ),
+        "sleep_avg_respiration": MetricInfoItem(
+            title: "Sleep respiration",
+            summary: "Average breathing rate while asleep, in breaths per minute (br/min).",
+            detail: "Typical resting adult rate is about 12–20 br/min; trends relative to your own normal are most useful."
+        ),
+        "sleep_stages": MetricInfoItem(
+            title: "Sleep stages",
+            summary: "Nightly sleep split into Deep, Light, REM and Awake time.",
+            detail: "Hover any bar to see total sleep and the exact stage breakdown for that night."
+        ),
+        "skin_temp": MetricInfoItem(
+            title: "Skin temperature",
+            summary: "Overnight skin temperature deviation/reading from the watch (°C).",
+            detail: "Only recorded when the watch supports and collects it. Garmin mainly uses it for health-status baselines; available readings here are sparse."
+        ),
+        // MARK: Activity
+        "steps": MetricInfoItem(
+            title: "Steps",
+            summary: "Total steps recorded for the day.",
+            detail: "Includes walking throughout the day plus steps from tracked activities. Your daily step goal is shown in Current Values."
+        ),
+        "steps_goal": MetricInfoItem(
+            title: "Step goal",
+            summary: "Garmin's active step goal for the day.",
+            detail: "Garmin can adapt this automatically based on your recent activity."
+        ),
+        "distance": MetricInfoItem(
+            title: "Distance",
+            summary: "Total distance covered during the day (km).",
+            detail: "From daily steps plus GPS activity distance."
+        ),
+        "floors": MetricInfoItem(
+            title: "Floors",
+            summary: "Floors climbed up and down during the day.",
+            detail: "Based on the watch's barometric altimeter; about 3 m of ascent counts as one floor."
+        ),
+        "intensity_minutes": MetricInfoItem(
+            title: "Intensity minutes",
+            summary: "Minutes of moderate and vigorous activity counted toward the weekly goal.",
+            detail: "Moderate activity counts 1×; vigorous counts 2×. Garmin's weekly goal is typically 150 intensity minutes."
+        ),
+        "calories_active": MetricInfoItem(
+            title: "Active calories",
+            summary: "Calories burned through movement and exercise (kcal).",
+            detail: "Excludes your resting metabolism (BMR)."
+        ),
+        "calories_total": MetricInfoItem(
+            title: "Total calories",
+            summary: "Resting (BMR) + active calories burned across the day (kcal).",
+            detail: "This is energy burned, not calories eaten."
+        ),
+        "resting_calories": MetricInfoItem(
+            title: "Resting calories",
+            summary: "Calories your body burns at rest to maintain basic functions (kcal).",
+            detail: "Mostly determined by your basal metabolic rate (BMR)."
+        ),
+        "hydration": MetricInfoItem(
+            title: "Hydration",
+            summary: "Water logged or estimated for the day (mL) versus Garmin's goal.",
+            detail: "Garmin's goal rises with sweat loss and activity. Logging drinks in the Garmin app fills this in."
+        ),
+        "activities": MetricInfoItem(
+            title: "Activities",
+            summary: "Recorded workouts and sports sessions (runs, swims, tennis, walks, etc.).",
+            detail: "Each activity includes distance, duration, pace, average/max heart rate, calories and elevation when recorded."
+        ),
+        // MARK: Breathing, oxygen, fitness
+        "spo2": MetricInfoItem(
+            title: "SpO₂ (blood oxygen)",
+            summary: "Estimated blood oxygen saturation from the wrist pulse oximeter (%).",
+            detail: "Typically around 95–100% at sea level. Requires Pulse Ox to be enabled on the watch, and Garmin does not record it on every watch/night. This is not a medical-grade measurement."
+        ),
+        "respiration_avg": MetricInfoItem(
+            title: "Respiration",
+            summary: "Average breathing rate during waking hours, in breaths per minute (br/min).",
+            detail: "Typical resting adult range is about 12–20 br/min. Compare with your own baseline; trends can shift with stress, illness or altitude."
+        ),
+        "respiration_range": MetricInfoItem(
+            title: "Respiration range",
+            summary: "Lowest to highest breathing rate recorded during the day (br/min).",
+            detail: "Exercise and stress raise it; rest brings it down."
+        ),
+        "vo2_max": MetricInfoItem(
+            title: "VO₂ max",
+            summary: "Estimated maximal oxygen uptake, in mL/kg/min — a measure of aerobic fitness.",
+            detail: "Higher is generally better for endurance fitness. Garmin updates it mainly on outdoor runs and may not report a value every day; the card falls back to your latest reading."
+        ),
+        "fitness_age": MetricInfoItem(
+            title: "Fitness age",
+            summary: "Garmin's estimate of the age your fitness level corresponds to (years).",
+            detail: "Based on VO₂ max, resting heart rate and BMI; only reported when enough data exists."
+        ),
+        // MARK: Training
+        "training_readiness": MetricInfoItem(
+            title: "Training readiness",
+            summary: "Garmin's 0–100 score of how ready you are to train today.",
+            detail: "Combines sleep quality and history, HRV status, recovery time, acute training load and stress. Roughly 80+ very ready, 50–79 moderate, below 50 take it easy."
+        ),
+        "readiness_level": MetricInfoItem(
+            title: "Readiness level",
+            summary: "Garmin's band for the training readiness score (Prime, High, Moderate, Low, Poor).",
+            detail: "It is a shorthand label for the same 0–100 score."
+        ),
+        "readiness_feedback": MetricInfoItem(
+            title: "Readiness feedback",
+            summary: "Garmin's short reason for your readiness score.",
+            detail: "Examples: 'Good recovery', 'Poor sleep', 'High stress', 'Hard training'."
+        ),
+        "training_status": MetricInfoItem(
+            title: "Training status",
+            summary: "How your training is affecting your fitness right now.",
+            detail: "Labels include Productive, Maintaining, Peaking, Recovery, Unproductive, Overreaching and Detraining. It compares training load with VO₂ max and HRV trends."
+        ),
+        "acute_load": MetricInfoItem(
+            title: "Acute training load",
+            summary: "Short-term training load (roughly the last 7 days), in arbitrary load points.",
+            detail: "Higher numbers mean more recent training stress. Compare it with your chronic load."
+        ),
+        "chronic_load": MetricInfoItem(
+            title: "Chronic training load",
+            summary: "Longer-term training load (roughly the last 4 weeks), in load points.",
+            detail: "Represents your established fitness base. A healthy plan builds acute load gradually on top of it."
+        ),
+        "acwr": MetricInfoItem(
+            title: "Acute:chronic workload ratio (ACWR)",
+            summary: "Your recent load divided by your longer-term load, shown as a percentage.",
+            detail: "Garmin highlights an 'optimal' zone when acute load is proportionate to your base; big spikes above it raise injury-risk signals. 0.8–1.3 is often considered balanced."
+        ),
+        "acwr_status": MetricInfoItem(
+            title: "ACWR status",
+            summary: "Garmin's rating of your workload ratio (Optimal, Low, High, Very High, etc.).",
+            detail: "Optimal means you are building load in a sustainable range."
+        ),
+        // MARK: Body & records
+        "weight": MetricInfoItem(
+            title: "Weight",
+            summary: "Body weight from Garmin Connect weigh-ins (kg).",
+            detail: "Recorded by a compatible smart scale or added manually in the Garmin app. Trend over weeks is more useful than day-to-day changes."
+        ),
+        "bmi": MetricInfoItem(
+            title: "BMI",
+            summary: "Body mass index from weight and height (kg/m²).",
+            detail: "A rough screening number; it does not distinguish muscle from fat. Garmin includes it with scale weigh-ins."
+        ),
+        "body_fat": MetricInfoItem(
+            title: "Body fat",
+            summary: "Estimated body-fat percentage from a compatible Garmin scale.",
+            detail: "Only available if your scale reports body composition."
+        ),
+        "personal_records": MetricInfoItem(
+            title: "Personal records",
+            summary: "Your best recorded performances in Garmin Connect (fastest distances, longest efforts, step streaks).",
+            detail: "Times are shown as mm:ss or h:mm:ss; distances and counts are shown in km, m, steps or days."
+        ),
+        "race_predictions": MetricInfoItem(
+            title: "Race predictions",
+            summary: "Garmin's predicted finish times for 5K, 10K, half marathon and marathon.",
+            detail: "Based on your VO₂ max and training data; a training guide rather than a guarantee."
+        ),
+        // MARK: Archive / averages
+        "avg_sleep": MetricInfoItem(
+            title: "Average sleep",
+            summary: "Average time asleep per night across nights with sleep data in this interval.",
+            detail: "Averaged only over recorded nights (not over days without sleep data). Use the interval cards to compare recent weeks with your longer-term baseline."
+        ),
+        "local_archive": MetricInfoItem(
+            title: "Local archive",
+            summary: "Number of days of health data stored in the local SQLite database.",
+            detail: "Garmin Vitals keeps all synced history on this Mac; normal Sync never deletes older days."
+        )
+    ]
+
+    /// Maps display labels used in the Daily Vitals Detail and Current Values
+    /// sections to info keys (so labels can stay short without losing help).
+    static let labelKeys: [String: String] = [
+        "Resting HR": "resting_hr",
+        "Min HR": "min_hr",
+        "Max HR": "max_hr",
+        "HRV status": "hrv_status",
+        "HRV last night": "hrv_last_night",
+        "HRV weekly avg": "hrv_weekly",
+        "HRV 5-min high": "hrv_five_min_high",
+        "HRV baseline": "hrv_baseline",
+        "HRV feedback": "hrv_feedback",
+        "Training readiness": "training_readiness",
+        "Readiness level": "readiness_level",
+        "Readiness feedback": "readiness_feedback",
+        "VO₂ max": "vo2_max",
+        "Fitness age": "fitness_age",
+        "Training status": "training_status",
+        "Acute load": "acute_load",
+        "Chronic load": "chronic_load",
+        "ACWR": "acwr",
+        "ACWR status": "acwr_status",
+        "Body Battery": "body_battery",
+        "BB high": "body_battery_high",
+        "BB low": "body_battery_low",
+        "BB charged": "body_battery_charged",
+        "BB drained": "body_battery_drained",
+        "BB change": "sleep_bb_change",
+        "Stress avg": "stress",
+        "Stress max": "stress_max",
+        "Stress rest": "stress_breakdown",
+        "Stress low": "stress_breakdown",
+        "Stress medium": "stress_breakdown",
+        "Stress high": "stress_breakdown",
+        "Stress activity": "stress_breakdown",
+        "Steps": "steps",
+        "Step goal": "steps_goal",
+        "Distance": "distance",
+        "Floors up": "floors",
+        "Floors down": "floors",
+        "Intensity minutes": "intensity_minutes",
+        "Calories active": "calories_active",
+        "Calories total": "calories_total",
+        "Resting calories": "resting_calories",
+        "Hydration": "hydration",
+        "Sleep score": "sleep_score",
+        "Sleep quality": "sleep_quality",
+        "Duration": "sleep_duration",
+        "Deep": "deep_sleep",
+        "Light": "light_sleep",
+        "REM": "rem_sleep",
+        "Awake": "awake_sleep",
+        "Sleep window": "sleep_window",
+        "Sleep need": "sleep_need",
+        "Avg HR": "sleep_avg_hr",
+        "Avg HRV": "sleep_avg_hrv",
+        "Avg respiration": "sleep_avg_respiration",
+        "Overnight SpO₂": "spo2",
+        "SpO₂ avg": "spo2",
+        "Respiration avg": "respiration_avg",
+        "Respiration range": "respiration_range",
+        "Skin temp": "skin_temp",
+        "Weight": "weight",
+        "BMI": "bmi",
+        "Body fat": "body_fat",
+    ]
+
+    static func item(for key: String?) -> MetricInfoItem? {
+        guard let key else { return nil }
+        return items[key]
+    }
+
+    static func key(forLabel label: String) -> String? {
+        if let mapped = labelKeys[label] { return mapped }
+        return items[label] != nil ? label : nil
+    }
+}
+
+/// Small info icon that shows the metric explanation in a popover and as a tooltip.
+struct MetricInfoButton: View {
+    let key: String
+    var size: CGFloat = 10
+    @State private var showing = false
+
+    var body: some View {
+        if let item = MetricHelp.item(for: key) {
+            Button {
+                showing.toggle()
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(Color.gvMuted.opacity(0.85))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("\(item.title): \(item.summary)")
+            .accessibilityLabel("About \(item.title)")
+            .popover(isPresented: $showing, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.title)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Color.gvText)
+                    Text(item.summary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.gvText.opacity(0.92))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail = item.detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.gvMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(12)
+                .frame(width: 270, alignment: .leading)
+                .background(Color.gvSurface)
+                .preferredColorScheme(.dark)
+            }
+        }
+    }
+}
+
+/// Convenience label row for the info icon next to a text label in dense grids.
+struct MetricInfoLabel: View {
+    let label: String
+    var infoKey: String? = nil
+    var font: Font = .system(size: 9, weight: .bold)
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(label)
+                .font(font)
+            if let key = infoKey ?? MetricHelp.key(forLabel: label) {
+                MetricInfoButton(key: key, size: 9)
+            }
+        }
+    }
+}

@@ -44,6 +44,8 @@ struct DashboardView: View {
                         }
 
                         kpiSection
+                        AveragesView()
+                        CurrentValuesView()
                         evaluationSection
                         AskAIChatView()
                             .id("chat")
@@ -254,7 +256,7 @@ struct DashboardView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("Today", trailing: v.map { Format.dayTitle(day: $0.date) } ?? "")
+            sectionHeader("Today at a Glance", trailing: v.map { Format.dayTitle(day: $0.date) } ?? "")
             if let v {
                 LazyVGrid(columns: columns, spacing: 12) {
                     DashboardKPI(
@@ -264,7 +266,8 @@ struct DashboardView: View {
                         unit: v.bodyBatteryCurrent == nil ? nil : "/ 100",
                         caption: "⚡ +\(Format.intText(v.bodyBatteryCharged)) charged · −\(Format.intText(v.bodyBatteryDrained)) drained",
                         tint: .gvGreen,
-                        progress: v.bodyBatteryCurrent.map { min(max(Double($0) / 100.0, 0), 1) }
+                        progress: v.bodyBatteryCurrent.map { min(max(Double($0) / 100.0, 0), 1) },
+                        infoKey: "body_battery"
                     )
                     DashboardKPI(
                         title: "Sleep",
@@ -273,7 +276,8 @@ struct DashboardView: View {
                         unit: v.sleepScore == nil ? nil : "/ 100",
                         caption: sleepCaption,
                         tint: .gvIndigo,
-                        progress: v.sleepScore.map { min(max(Double($0) / 100.0, 0), 1) }
+                        progress: v.sleepScore.map { min(max(Double($0) / 100.0, 0), 1) },
+                        infoKey: "sleep_score"
                     )
                     DashboardKPI(
                         title: "HRV",
@@ -282,7 +286,8 @@ struct DashboardView: View {
                         unit: v.hrvLastNightAvg == nil ? nil : "ms",
                         caption: "7-day avg \(Format.doubleText(v.hrvWeeklyAvg, digits: 1)) ms · \((v.hrvStatus ?? "—").capitalized)",
                         tint: .gvRose,
-                        progress: nil
+                        progress: nil,
+                        infoKey: "hrv"
                     )
                     DashboardKPI(
                         title: "Resting HR",
@@ -291,7 +296,8 @@ struct DashboardView: View {
                         unit: v.restingHr == nil ? nil : "bpm",
                         caption: rhrCaption,
                         tint: .gvRose,
-                        progress: nil
+                        progress: nil,
+                        infoKey: "resting_hr"
                     )
                     DashboardKPI(
                         title: "Stress",
@@ -300,7 +306,8 @@ struct DashboardView: View {
                         unit: v.stressAvg == nil ? nil : "avg",
                         caption: "Peak \(Format.intText(v.stressMax))",
                         tint: .gvAmber,
-                        progress: v.stressAvg.map { min(max(Double($0) / 100.0, 0), 1) }
+                        progress: v.stressAvg.map { min(max(Double($0) / 100.0, 0), 1) },
+                        infoKey: "stress"
                     )
                     DashboardKPI(
                         title: "Steps",
@@ -309,7 +316,8 @@ struct DashboardView: View {
                         unit: v.steps == nil ? nil : "steps",
                         caption: v.distanceM.map { String(format: "%.2f km covered", $0 / 1000.0) } ?? "Distance unavailable",
                         tint: .gvSky,
-                        progress: v.steps.map { min(max(Double($0) / 10000.0, 0), 1) }
+                        progress: v.steps.map { min(max(Double($0) / 10000.0, 0), 1) },
+                        infoKey: "steps"
                     )
                     if v.trainingReadiness != nil || latestVo2 != nil {
                         if let readiness = v.trainingReadiness {
@@ -320,7 +328,8 @@ struct DashboardView: View {
                                 unit: "/ 100",
                                 caption: vo2Caption,
                                 tint: .gvGreen,
-                                progress: min(max(Double(readiness) / 100.0, 0), 1)
+                                progress: min(max(Double(readiness) / 100.0, 0), 1),
+                                infoKey: "training_readiness"
                             )
                         } else if let latestVo2 {
                             DashboardKPI(
@@ -330,7 +339,8 @@ struct DashboardView: View {
                                 unit: "mL/kg/min",
                                 caption: latestVo2.date.map { "Latest reading · \(Format.shortDate(day: $0))" } ?? "Today's reading",
                                 tint: .gvGreen,
-                                progress: nil
+                                progress: nil,
+                                infoKey: "vo2_max"
                             )
                         }
                     }
@@ -341,7 +351,8 @@ struct DashboardView: View {
                         unit: v.caloriesActive == nil ? nil : "active",
                         caption: "Total \(Format.intText(v.caloriesTotal)) kcal",
                         tint: .gvAmber,
-                        progress: nil
+                        progress: nil,
+                        infoKey: "calories_active"
                     )
                     DashboardKPI(
                         title: "SpO₂",
@@ -350,7 +361,8 @@ struct DashboardView: View {
                         unit: v.spo2Avg == nil ? nil : "%",
                         caption: v.spo2Avg == nil ? "Not recorded — enable Pulse Ox on watch" : "Average blood oxygen",
                         tint: .gvSky,
-                        progress: nil
+                        progress: nil,
+                        infoKey: "spo2"
                     )
                     DashboardKPI(
                         title: "Respiration",
@@ -359,7 +371,8 @@ struct DashboardView: View {
                         unit: v.respirationAvg == nil ? nil : "br/min",
                         caption: v.respirationAvg == nil ? "Not recorded" : "Average waking respiration",
                         tint: .gvSky,
-                        progress: nil
+                        progress: nil,
+                        infoKey: "respiration_avg"
                     )
                 }
             } else {
@@ -583,33 +596,38 @@ struct DashboardView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ChartCard(
                             title: "HRV & Resting HR",
-                            subtitle: "HRV last-night avg (ms) vs resting HR (bpm)"
+                            subtitle: "HRV last-night avg (ms) vs resting HR (bpm)",
+                            infoKey: "hrv"
                         ) {
                             HRVChart(history: store.history)
                         }
                         ChartCard(
                             title: "Body Battery & Stress",
-                            subtitle: "Daily high / low and average stress (0–100)"
+                            subtitle: "Daily high / low and average stress (0–100)",
+                            infoKey: "body_battery"
                         ) {
                             BatteryStressChart(history: store.history)
                         }
                     }
                     ChartCard(
                         title: "Sleep Stages",
-                        subtitle: "Nightly sleep stacked by Deep, Light, REM and Awake (hours)"
+                        subtitle: "Nightly sleep stacked by Deep, Light, REM and Awake (hours) — hover a bar for total sleep",
+                        infoKey: "sleep_stages"
                     ) {
                         SleepChart(history: store.history)
                     }
                     HStack(alignment: .top, spacing: 12) {
                         ChartCard(
                             title: "Steps",
-                            subtitle: "Daily step total across the selected range"
+                            subtitle: "Daily step total across the selected range",
+                            infoKey: "steps"
                         ) {
                             StepsChart(history: store.history)
                         }
                         ChartCard(
                             title: "Sleep Score & Readiness",
-                            subtitle: "Sleep score vs training readiness (0–100)"
+                            subtitle: "Sleep score vs training readiness (0–100)",
+                            infoKey: "sleep_score"
                         ) {
                             SleepReadinessChart(history: store.history)
                         }
@@ -617,13 +635,15 @@ struct DashboardView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ChartCard(
                             title: "Training Load",
-                            subtitle: "Acute vs chronic training load from Garmin Training Status"
+                            subtitle: "Acute vs chronic training load from Garmin Training Status",
+                            infoKey: "acute_load"
                         ) {
                             TrainingLoadChart(history: store.history)
                         }
                         ChartCard(
                             title: "Weight",
-                            subtitle: "Measured weigh-ins synced from Garmin Connect (kg)"
+                            subtitle: "Measured weigh-ins synced from Garmin Connect (kg)",
+                            infoKey: "weight"
                         ) {
                             WeightChart(weighIns: store.insights?.bodyComposition ?? [])
                         }
@@ -815,15 +835,39 @@ private struct DashboardKPI: View {
     let caption: String
     let tint: Color
     let progress: Double?
+    let infoKey: String?
+
+    init(
+        title: String,
+        icon: String,
+        value: String,
+        unit: String?,
+        caption: String,
+        tint: Color,
+        progress: Double?,
+        infoKey: String? = nil
+    ) {
+        self.title = title
+        self.icon = icon
+        self.value = value
+        self.unit = unit
+        self.caption = caption
+        self.tint = tint
+        self.progress = progress
+        self.infoKey = infoKey
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(title.uppercased())
                     .font(.system(size: 9.5, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(Color.gvMuted)
                     .lineLimit(1)
+                if let infoKey {
+                    MetricInfoButton(key: infoKey, size: 9.5)
+                }
                 Spacer(minLength: 4)
                 Image(systemName: icon)
                     .font(.system(size: 11, weight: .semibold))
@@ -889,20 +933,28 @@ private struct DashboardKPI: View {
 private struct ChartCard<Content: View>: View {
     let title: String
     let subtitle: String
+    let infoKey: String?
     let content: Content
 
-    init(title: String, subtitle: String, @ViewBuilder content: () -> Content) {
+    init(title: String, subtitle: String, infoKey: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.subtitle = subtitle
+        self.infoKey = infoKey
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.gvText)
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.gvText)
+                    if let infoKey {
+                        MetricInfoButton(key: infoKey, size: 10)
+                    }
+                    Spacer(minLength: 0)
+                }
                 Text(subtitle)
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.gvMuted)
@@ -1091,6 +1143,12 @@ private struct SleepSegment: Identifiable {
 
 private struct SleepChart: View {
     let history: [DailyVitals]
+    @State private var hoverDate: Date?
+
+    private struct DaySleep {
+        let date: Date
+        let row: DailyVitals
+    }
 
     private var segments: [SleepSegment] {
         var result: [SleepSegment] = []
@@ -1108,6 +1166,35 @@ private struct SleepChart: View {
             }
         }
         return result
+    }
+
+    private var days: [DaySleep] {
+        history.compactMap { row in
+            guard let day = Format.parseDay(row.date) else { return nil }
+            let hasSleep = row.sleepDurationSec != nil
+                || row.sleepDeepSec != nil
+                || row.sleepLightSec != nil
+                || row.sleepRemSec != nil
+                || row.sleepScore != nil
+            return hasSleep ? DaySleep(date: day, row: row) : nil
+        }
+    }
+
+    private func hoveredDay(for date: Date?) -> DaySleep? {
+        guard let date else { return nil }
+        let target = Calendar.current.startOfDay(for: date)
+        guard let nearest = days.min(by: {
+            abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target))
+        }) else { return nil }
+        // Only show a tooltip when the pointer is close to an actual sleep day.
+        return abs(nearest.date.timeIntervalSince(target)) <= 36 * 3600 ? nearest : nil
+    }
+
+    private func totalSleepSec(_ row: DailyVitals) -> Int? {
+        if let total = row.sleepDurationSec, total > 0 { return total }
+        let parts = [row.sleepDeepSec, row.sleepLightSec, row.sleepRemSec].compactMap { $0 }
+        let sum = parts.reduce(0, +)
+        return sum > 0 ? sum : nil
     }
 
     var body: some View {
@@ -1145,6 +1232,100 @@ private struct SleepChart: View {
                         .foregroundStyle(Color.gvMuted)
                 }
             }
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Rectangle()
+                        .fill(Color.clear)
+                        .contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                guard let plotFrame = proxy.plotFrame else {
+                                    hoverDate = nil
+                                    return
+                                }
+                                let frame = geometry[plotFrame]
+                                let x = location.x - frame.origin.x
+                                guard x >= 0, x <= frame.width,
+                                      let date: Date = proxy.value(atX: x) else {
+                                    hoverDate = nil
+                                    return
+                                }
+                                hoverDate = date
+                            case .ended:
+                                hoverDate = nil
+                            }
+                        }
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if let hovered = hoveredDay(for: hoverDate) {
+                    sleepTooltip(hovered)
+                        .padding(.top, 24)
+                        .padding(.leading, 4)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    private func sleepTooltip(_ day: DaySleep) -> some View {
+        let row = day.row
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(Format.dayTitle(day: row.date))
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(Color.gvMuted)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("Total sleep")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.gvMuted)
+                Text(Format.hoursMinutes(fromSeconds: totalSleepSec(row)))
+                    .font(.system(size: 13, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.gvText)
+                if let score = row.sleepScore {
+                    Text("· Score \(score)/100")
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+            HStack(alignment: .top, spacing: 10) {
+                tooltipStage("Deep", row.sleepDeepSec, .gvIndigo)
+                tooltipStage("Light", row.sleepLightSec, .gvSky)
+                tooltipStage("REM", row.sleepRemSec, .gvViolet)
+                tooltipStage("Awake", row.sleepAwakeSec, .gvAmber)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.gvBackground.opacity(0.95))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+    }
+
+    private func tooltipStage(_ label: String, _ seconds: Int?, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 5, height: 5)
+                Text(label)
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Color.gvMuted)
+            }
+            Text(Format.hoursMinutes(fromSeconds: seconds))
+                .font(.system(size: 10, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Color.gvText)
+                .lineLimit(1)
         }
     }
 }

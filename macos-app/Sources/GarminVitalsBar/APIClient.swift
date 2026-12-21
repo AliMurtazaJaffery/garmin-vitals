@@ -154,6 +154,10 @@ final class APIClient: @unchecked Sendable {
         try await request(path: "/api/insights", timeout: 20)
     }
 
+    func fetchAverages() async throws -> AveragesResponse {
+        try await request(path: "/api/averages", timeout: 20)
+    }
+
     /// Refresh the last `days` days, or backfill the entire Garmin archive when `full` is true.
     func triggerSync(days: Int = 14, full: Bool = false) async throws -> SyncResponse {
         let query = full ? "full=true&days=30" : "days=\(days)"
@@ -320,7 +324,7 @@ final class AppStore: ObservableObject {
     static let baseURLKey = "garminVitalsBaseURL"
     static let defaultBaseURL = APIClient.defaultBaseURLString
     /// Preset history ranges. 3650 is the "All" sentinel (all local history).
-    static let allowedRanges = [7, 14, 30, 90, 365, 3650]
+    static let allowedRanges = [7, 14, 30, 60, 90, 180, 365, 3650]
     static let allRangeDays = 3650
     /// AI briefs and chat cap their context at the most recent 90 days.
     static let aiMaxDays = 90
@@ -334,6 +338,7 @@ final class AppStore: ObservableObject {
         switch range {
         case allRangeDays: return "All"
         case 365: return "1Y"
+        case 180: return "6M"
         default: return "\(range)D"
         }
     }
@@ -346,6 +351,7 @@ final class AppStore: ObservableObject {
     @Published var latestEvaluation: Evaluation?
     @Published var notes: [Note] = []
     @Published var insights: InsightsResponse?
+    @Published var averages: AveragesResponse?
 
     // UI state
     @Published var rangeDays: Int = 3650
@@ -462,6 +468,7 @@ final class AppStore: ObservableObject {
         chatModels = []
         chatModelsError = nil
         insights = nil
+        averages = nil
         clearChat()
         Task { await refreshAll() }
     }
@@ -499,9 +506,10 @@ final class AppStore: ObservableObject {
             async let activitiesTask = api.fetchActivities(limit: 500)
             async let notesTask = api.fetchNotes(days: 7)
             async let insightsTask = api.fetchInsights()
+            async let averagesTask = api.fetchAverages()
 
-            let (health, today, history, activities, notes, insights) = try await (
-                healthTask, todayTask, historyTask, activitiesTask, notesTask, insightsTask
+            let (health, today, history, activities, notes, insights, averages) = try await (
+                healthTask, todayTask, historyTask, activitiesTask, notesTask, insightsTask, averagesTask
             )
             // Ignore a response that arrived after the user switched ranges.
             guard range == rangeDays else { return }
@@ -512,6 +520,7 @@ final class AppStore: ObservableObject {
             self.activities = activities
             self.notes = notes
             self.insights = insights
+            self.averages = averages
             self.latestEvaluation = today.evaluation
             self.errorMessage = nil
             self.lastRefresh = Date()
