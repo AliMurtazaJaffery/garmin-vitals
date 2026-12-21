@@ -1,16 +1,64 @@
 // DashboardView.swift
-// Expanded "Garmin Vitals" window (min 760x540): range picker, KPI cards,
-// native Swift Charts (HRV/RHR, Body Battery/Stress, Sleep stages),
-// AI evaluation panel, recent activities list and a quick note composer.
+// Expanded "Garmin Vitals" window: fixed header + tab bar that distributes the
+// content into focused tabs (Today, Current, Averages, Trends, History,
+// Activities, AI, Notes) so all info stays available without crowding one page.
 
 import SwiftUI
 import Charts
+
+// MARK: - Tabs
+
+private enum DashboardTab: String, CaseIterable, Identifiable {
+    case today, current, averages, trends, history, activities, ai, notes
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .today: return "Today"
+        case .current: return "Current"
+        case .averages: return "Averages"
+        case .trends: return "Trends"
+        case .history: return "History"
+        case .activities: return "Activities"
+        case .ai: return "AI"
+        case .notes: return "Notes"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .today: return "sun.max.fill"
+        case .current: return "waveform.path.ecg"
+        case .averages: return "chart.bar.fill"
+        case .trends: return "chart.line.uptrend.xyaxis"
+        case .history: return "clock.arrow.circlepath"
+        case .activities: return "figure.run"
+        case .ai: return "sparkles"
+        case .notes: return "square.and.pencil"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .today: return "Today at a Glance — key current metrics"
+        case .current: return "Current Values — every latest reading with explanations"
+        case .averages: return "Averages by Interval — average sleep and more for 7D…All"
+        case .trends: return "Trends — charts over the selected history range"
+        case .history: return "History & Records + Daily Vitals Detail"
+        case .activities: return "Activities — every synced Garmin workout"
+        case .ai: return "AI Recovery Brief + Ask Garmin Vitals chat"
+        case .notes: return "Quick Note and recent check-ins"
+        }
+    }
+}
 
 // MARK: - Dashboard
 
 struct DashboardView: View {
     @EnvironmentObject private var store: AppStore
     @State private var showSettings = false
+    @State private var selectedTab: DashboardTab = .today
     @State private var noteText = ""
     @State private var noteMood: Int?
     @State private var noteEnergy: Int?
@@ -19,51 +67,43 @@ struct DashboardView: View {
         ZStack {
             Color.gvBackground.ignoresSafeArea()
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        header
-
-                        if let error = store.errorMessage {
-                            OfflineBanner(
-                                title: store.isOffline ? "Backend offline" : "Last action failed",
-                                message: error,
-                                isRetrying: store.isLoading,
-                                onRetry: { Task { await store.refreshAll() } }
-                            )
-                        }
-
-                        if store.garminNeedsConnection {
-                            GarminConnectBanner(
-                                title: "Garmin not connected",
-                                message: "Connect your Garmin account (with 2FA if enabled) to sync real data from Garmin Connect.",
-                                actionTitle: "Connect Garmin"
-                            ) {
-                                store.promptGarminLogin(reason: nil)
-                            }
-                        }
-
-                        kpiSection
-                        AveragesView()
-                        CurrentValuesView()
-                        evaluationSection
-                        AskAIChatView()
-                            .id("chat")
-                        chartsSection
-                        HistoryArchiveView()
-                        DetailedVitalsView()
-                        activitiesSection
-                        notesSection
-                    }
-                    .padding(20)
-                    .frame(maxWidth: 1060, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    header
+                    tabBar
                 }
-                .task(id: store.focusChatRequest) {
-                    guard store.focusChatRequest > 0 else { return }
-                    try? await Task.sleep(for: .milliseconds(140))
-                    withAnimation(.easeInOut(duration: 0.35)) {
-                        proxy.scrollTo("chat", anchor: .top)
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+                .padding(.bottom, 10)
+                .frame(maxWidth: 1060, alignment: .leading)
+                .frame(maxWidth: .infinity)
+
+                Divider()
+                    .overlay(Color.gvBorder)
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            banners
+                            tabContent
+                        }
+                        .padding(20)
+                        .frame(maxWidth: 1060, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                        .id("tabTop")
+                    }
+                    .task(id: store.focusChatRequest) {
+                        guard store.focusChatRequest > 0 else { return }
+                        selectedTab = .ai
+                        try? await Task.sleep(for: .milliseconds(280))
+                        withAnimation(.easeInOut(duration: 0.35)) {
+                            proxy.scrollTo("chat", anchor: .top)
+                        }
+                    }
+                    .onChange(of: selectedTab) { _, _ in
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            proxy.scrollTo("tabTop", anchor: .top)
+                        }
                     }
                 }
             }
@@ -89,6 +129,92 @@ struct DashboardView: View {
         .sheet(isPresented: $store.showOpenCodeGoSheet) {
             OpenCodeGoSheet()
                 .environmentObject(store)
+        }
+    }
+
+    // MARK: Tab bar + content
+
+    private var tabBar: some View {
+        HStack(spacing: 5) {
+            ForEach(DashboardTab.allCases) { tab in
+                let selected = selectedTab == tab
+                Button {
+                    guard selectedTab != tab else { return }
+                    selectedTab = tab
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(tab.title)
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(selected ? Color.gvGreen : Color.gvMuted)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(selected ? Color.gvGreen.opacity(0.14) : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(selected ? Color.gvGreen.opacity(0.42) : Color.clear, lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(tab.help)
+                .accessibilityLabel(tab.help)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private var banners: some View {
+        if let error = store.errorMessage {
+            OfflineBanner(
+                title: store.isOffline ? "Backend offline" : "Last action failed",
+                message: error,
+                isRetrying: store.isLoading,
+                onRetry: { Task { await store.refreshAll() } }
+            )
+        }
+
+        if store.garminNeedsConnection {
+            GarminConnectBanner(
+                title: "Garmin not connected",
+                message: "Connect your Garmin account (with 2FA if enabled) to sync real data from Garmin Connect.",
+                actionTitle: "Connect Garmin"
+            ) {
+                store.promptGarminLogin(reason: nil)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tabContent: some View {
+        switch selectedTab {
+        case .today:
+            kpiSection
+        case .current:
+            CurrentValuesView()
+        case .averages:
+            AveragesView()
+        case .trends:
+            chartsSection
+        case .history:
+            HistoryArchiveView()
+            DetailedVitalsView()
+        case .activities:
+            activitiesSection
+        case .ai:
+            evaluationSection
+            AskAIChatView()
+                .id("chat")
+        case .notes:
+            notesSection
         }
     }
 

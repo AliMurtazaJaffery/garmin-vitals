@@ -199,6 +199,7 @@ struct IntervalAverages: Codable, Identifiable, Sendable {
     let avgSleepNeedMin: Double?
     let avgSleepAvgHr: Double?
     let avgSleepAvgHrv: Double?
+    let avgSleepAvgRespiration: Double?
     let avgSleepBbChange: Double?
     let avgHrvLastNight: Double?
     let avgHrvWeekly: Double?

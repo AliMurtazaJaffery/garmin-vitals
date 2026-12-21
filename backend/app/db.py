@@ -889,6 +889,7 @@ _AVERAGE_SELECT = """
         AVG(sleep_need_min) AS avg_sleep_need_min,
         AVG(sleep_avg_hr) AS avg_sleep_avg_hr,
         AVG(sleep_avg_hrv) AS avg_sleep_avg_hrv,
+        AVG(sleep_avg_respiration) AS avg_sleep_avg_respiration,
         AVG(sleep_bb_change) AS avg_sleep_bb_change,
         AVG(hrv_last_night_avg) AS avg_hrv_last_night,
         AVG(hrv_weekly_avg) AS avg_hrv_weekly,
@@ -919,11 +920,21 @@ def _round_averages(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
 
 
 def get_interval_averages() -> dict[str, Any]:
-    """Average health metrics for 7D/14D/30D/60D/90D/6M/1Y and the full archive."""
-    end = date.today()
-    today_iso = end.isoformat()
+    """Average health metrics for 7D/14D/30D/60D/90D/6M/1Y and the full archive.
+
+    Rolling windows are anchored to the latest recorded day in the local
+    archive (not the wall clock), so averages stay meaningful even before the
+    day's sync has run.
+    """
     intervals: list[dict[str, Any]] = []
     with connection() as conn:
+        latest_row = conn.execute("SELECT MAX(date) AS latest FROM daily_vitals").fetchone()
+        latest_text = latest_row["latest"] if latest_row is not None and latest_row["latest"] else None
+        try:
+            end = date.fromisoformat(latest_text) if latest_text else date.today()
+        except ValueError:
+            end = date.today()
+        today_iso = end.isoformat()
         for days, label in AVERAGE_INTERVALS:
             if days <= 0:
                 row = conn.execute(_AVERAGE_SELECT).fetchone()
