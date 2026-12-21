@@ -19,38 +19,49 @@ struct DashboardView: View {
         ZStack {
             Color.gvBackground.ignoresSafeArea()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    header
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        header
 
-                    if let error = store.errorMessage {
-                        OfflineBanner(
-                            title: store.isOffline ? "Backend offline" : "Last action failed",
-                            message: error,
-                            isRetrying: store.isLoading,
-                            onRetry: { Task { await store.refreshAll() } }
-                        )
-                    }
-
-                    if store.garminNeedsConnection {
-                        GarminConnectBanner(
-                            title: "Garmin not connected",
-                            message: "Connect your Garmin account (with 2FA if enabled) to sync real data from Garmin Connect.",
-                            actionTitle: "Connect Garmin"
-                        ) {
-                            store.promptGarminLogin(reason: nil)
+                        if let error = store.errorMessage {
+                            OfflineBanner(
+                                title: store.isOffline ? "Backend offline" : "Last action failed",
+                                message: error,
+                                isRetrying: store.isLoading,
+                                onRetry: { Task { await store.refreshAll() } }
+                            )
                         }
-                    }
 
-                    kpiSection
-                    evaluationSection
-                    chartsSection
-                    activitiesSection
-                    notesSection
+                        if store.garminNeedsConnection {
+                            GarminConnectBanner(
+                                title: "Garmin not connected",
+                                message: "Connect your Garmin account (with 2FA if enabled) to sync real data from Garmin Connect.",
+                                actionTitle: "Connect Garmin"
+                            ) {
+                                store.promptGarminLogin(reason: nil)
+                            }
+                        }
+
+                        kpiSection
+                        evaluationSection
+                        AskAIChatView()
+                            .id("chat")
+                        chartsSection
+                        activitiesSection
+                        notesSection
+                    }
+                    .padding(20)
+                    .frame(maxWidth: 1060, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(20)
-                .frame(maxWidth: 1060, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .task(id: store.focusChatRequest) {
+                    guard store.focusChatRequest > 0 else { return }
+                    try? await Task.sleep(for: .milliseconds(140))
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo("chat", anchor: .top)
+                    }
+                }
             }
         }
         .frame(minWidth: 760, minHeight: 540)

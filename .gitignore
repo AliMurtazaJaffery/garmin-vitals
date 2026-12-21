@@ -1,5 +1,7 @@
 # Secrets & local configuration
 .env
+# OpenCode Go chat key/model saved by the app's Connect sheet (also covered by data/)
+data/chat_config.json
 
 # Local SQLite databases
 *.db

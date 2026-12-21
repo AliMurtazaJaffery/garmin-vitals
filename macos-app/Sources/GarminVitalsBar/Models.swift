@@ -171,6 +171,103 @@ struct GarminLoginResponse: Codable, Sendable {
     let message: String?
 }
 
+// MARK: - OpenCode Go chat
+
+struct ChatUsageMeter: Codable, Sendable {
+    let status: String?
+    let percent: Int?
+    let resetsAt: String?
+}
+
+struct ChatUsageLimits: Codable, Sendable {
+    let rolling: ChatUsageMeter?
+    let weekly: ChatUsageMeter?
+    let monthly: ChatUsageMeter?
+}
+
+struct ChatStatusResponse: Codable, Sendable {
+    let configured: Bool
+    let provider: String?
+    let model: String?
+    let source: String?
+    let keyHint: String?
+    let usage: ChatUsageLimits?
+    let defaultModel: String?
+}
+
+struct ChatModelInfo: Codable, Identifiable, Sendable, Equatable {
+    let id: String
+    let name: String
+    let family: String?
+    let context: Int?
+    let description: String?
+    let zdr: Bool?
+}
+
+struct ChatModelsResponse: Codable, Sendable {
+    let models: [ChatModelInfo]
+    let fallback: Bool?
+    let defaultModel: String?
+}
+
+struct ChatConfigRequest: Encodable, Sendable {
+    let apiKey: String?
+    let model: String?
+}
+
+struct ChatRequestMessage: Codable, Sendable {
+    let role: String
+    let content: String
+}
+
+struct ChatRequest: Encodable, Sendable {
+    let messages: [ChatRequestMessage]
+    let days: Int
+    let sessionId: String
+}
+
+struct ChatCompletionUsage: Codable, Sendable {
+    let promptTokens: Int?
+    let completionTokens: Int?
+    let totalTokens: Int?
+    let cost: Double?
+    let allowance: Double?
+    let listCost: Double?
+    let billingSource: String?
+}
+
+/// One SSE event from `/api/chat/stream`: delta | done | error.
+struct ChatStreamEvent: Codable, Sendable {
+    let type: String
+    let text: String?
+    let reply: String?
+    let model: String?
+    let provider: String?
+    let sessionId: String?
+    let usage: ChatCompletionUsage?
+    let message: String?
+    let status: Int?
+}
+
+enum ChatRole: String, Sendable {
+    case user
+    case assistant
+}
+
+struct ChatMessage: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let role: ChatRole
+    var text: String
+    let createdAt: Date
+
+    init(id: UUID = UUID(), role: ChatRole, text: String, createdAt: Date = Date()) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.createdAt = createdAt
+    }
+}
+
 // MARK: - Display formatting
 
 enum Format {

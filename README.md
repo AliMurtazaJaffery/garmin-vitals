@@ -4,9 +4,9 @@ A local-first personal health dashboard and AI recovery evaluator for a Garmin w
 
 - **`backend/`** — Python + FastAPI + SQLite + `garminconnect` + pluggable LLM evaluator (Ollama / Gemini / OpenAI / Anthropic / offline `mock`).
 - **`web/`** — Dark-mode responsive dashboard (pure HTML + CSS + vanilla JS + Chart.js via CDN) served by FastAPI. Works on Mac and iPhone over local Wi-Fi / Tailscale.
-- **`macos-app/`** — Native SwiftUI menu bar app (`MenuBarExtra` popover + expanded dashboard `Window` with Swift Charts) talking to the same local API.
+- **`macos-app/`** — Native SwiftUI menu bar app (`MenuBarExtra` popover + expanded dashboard `Window` with Swift Charts) talking to the same local API. Includes Garmin sign-in/reconnect sheets and an **Ask Garmin Vitals** chat panel powered by **OpenCode Go** (streaming answers grounded in your real data).
 
-Nothing leaves your machine unless you explicitly enable a cloud LLM provider. The app is informational only and is **not medical advice**.
+Your health data stays in local SQLite. It goes to Garmin Connect only to fetch your watch data, and is sent to an LLM provider only when you run an evaluation or send a chat message. The app is informational only and is **not medical advice**.
 
 ---
 
@@ -28,6 +28,7 @@ garmin-vitals/
 │   │   ├── garmin_sync.py   # garminconnect token cache + data sync
 │   │   ├── garmin_auth.py   # UI sign-in / MFA flow (tokens saved to .garmin_tokens)
 │   │   ├── evaluator.py     # Pluggable LLM evaluation (Ollama / Gemini / OpenAI / Anthropic / mock)
+│   │   ├── chat.py          # OpenCode Go streaming chat (key storage, models, grounded snapshot)
 │   │   └── mcp_server.py    # MCP stdio server — exposes the data/tools to OpenCode
 │   └── scripts/
 │       └── garmin_login.py  # Optional CLI login (the app has a built-in sign-in sheet)
@@ -49,12 +50,14 @@ garmin-vitals/
             ├── APIClient.swift           # Async URLSession client + AppStore
             ├── MenuBarView.swift         # Compact popover with today's vitals & actions
             ├── GarminLoginView.swift     # In-app Garmin sign-in / MFA sheet + connect banner
-            └── DashboardView.swift       # Expanded window with trends, activities, AI brief
+            ├── ChatView.swift            # Ask Garmin Vitals chat panel + Connect OpenCode Go sheet
+            └── DashboardView.swift       # Expanded window with trends, activities, AI brief, chat
 ```
 
 At runtime the backend also creates (all git-ignored):
 
 - `data/garmin_vitals.db` — SQLite database (WAL mode)
+- `data/chat_config.json` — saved OpenCode Go API key + model (mode `600`, written by the app's Connect sheet)
 - `.garmin_tokens/` — cached Garmin OAuth/session tokens (live mode only)
 - `macos-app/build/` — local release `.app` bundle produced by `build_app.sh` (installed copy lives in `/Applications/GarminVitalsBar.app`)
 
@@ -66,6 +69,7 @@ At runtime the backend also creates (all git-ignored):
 - Python 3.10+ (3.13 tested)
 - Swift 5.9+ toolchain (Xcode 15+ **or** Command Line Tools; see the [Swift build note](#swift-build-note) below if you only have Command Line Tools)
 - Optional: [Ollama](https://ollama.com) for fully local LLM briefs (or any of the cloud API keys)
+- Optional: an **OpenCode Go** subscription + Console API key for the in-app Ask AI chat (see [Ask AI chat](#ask-ai-chat-opencode-go))
 
 ---
 
@@ -108,6 +112,8 @@ Once connected, the UI shows:
 
 The macOS menu bar app works against the same server (see below). The dashboard auto-refreshes every 60 seconds and on every button press.
 
+**Optional — Ask AI chat:** open the dashboard's **Ask Garmin Vitals** panel (or **Ask AI** in the menu bar popover), click **Connect OpenCode Go**, paste an OpenCode Console API key (`oc_sk_…`, permission **Models only**), pick a model, and start asking questions about your data. Answers stream in live. See [Ask AI chat (OpenCode Go)](#ask-ai-chat-opencode-go).
+
 Want it to live in the menu bar permanently and start at every login? Skip the manual Terminal steps next time and run `macos-app/scripts/install_services.sh` — see [Permanent install](#permanent-install-menu-bar-app--auto-start-backend).
 
 ---
@@ -126,6 +132,7 @@ swift run
 - **Open Dashboard** opens the full window (min 760×540) with range picker (7D/14D/30D), KPI cards, Swift Charts (HRV & Resting HR, Body Battery & Stress, stacked Sleep Stages), the AI brief, recent activities, and a quick-note composer.
 - The gear icon opens a **Settings sheet** where you can change the backend URL (default `http://127.0.0.1:8000`). The URL is persisted in `UserDefaults`.
 - **Garmin account, entirely in the UI:** the footer's **Garmin / Connect Garmin** button (and the person icon in the dashboard) opens a sign-in sheet for your Garmin email + password, followed by a verification-code step when Garmin asks for MFA. If **Sync** fails because the token expired, the sheet opens automatically and retries the sync after you sign in. No Terminal or CLI login is ever required. When no token is saved, a "Garmin not connected" banner offers **Connect**.
+- **Ask Garmin Vitals chat:** a chat panel in the dashboard with streaming replies, suggested prompts (sleep, readiness, training, HRV/stress), model + Go-usage badges, Stop/Clear controls and inline errors. If OpenCode Go isn't connected, it shows a **Connect OpenCode Go** button that opens a sheet (API key + model picker + usage meters, plus **Open OpenCode Console** and **Disconnect**). The popover's **Ask AI about your data** button opens the dashboard and focuses the chat input.
 - The app auto-refreshes every **5 minutes** in the background via a `Task` timer, and refreshes when the popover opens if data is stale.
 - If the backend is not running, the app shows a friendly "Backend offline" banner with a **Retry** button instead of failing silently.
 
@@ -350,6 +357,42 @@ With a cloud provider selected, the compact JSON payload of your selected vitals
 
 ---
 
+## Ask AI chat (OpenCode Go)
+
+The macOS dashboard has an **Ask Garmin Vitals** chat panel (and the popover has an **Ask AI about your data** button). Answers stream in live and are grounded in a compact snapshot of your real SQLite data: daily vitals for the selected range (7/14/30 days), up to 10 recent activities, recent notes and your latest evaluation. The model is instructed to cite your numbers, say when data is missing, stay concise, and never diagnose medical conditions.
+
+It uses **OpenCode Go's OpenAI-compatible inference API** (`https://opencode.ai/inference/go/openai/v1/chat/completions`) with your Go subscription allowance — no Ollama and no extra billing. Requests send `User-Agent: GarminVitals/1.0` and a stable `x-opencode-session` header per conversation, as Go requires.
+
+### Connect (one time, no command line)
+
+1. Open [opencode.ai/console](https://opencode.ai/console) → **API keys** → **Create API key**.
+   - Name it e.g. `Garmin Vitals`, leave **For: Me**, permission **Models only**.
+   - **Expiration:** for a personal Mac, **90 days** is a good balance; or choose **Never** / the longest your workspace allows if you'd rather not rotate it. Console API keys are not OAuth tokens, so they cannot be refreshed programmatically — if one expires or is revoked, create a new key in Console and paste it into the app's Connect sheet (it replaces the saved key and keeps your model choice).
+2. In the dashboard's **Ask Garmin Vitals** panel click **Connect OpenCode Go** (or the key button in the chat header). Paste the `oc_sk_…` key, pick a model (default **DeepSeek V4.1 Flash 1214**, id `deepseek-v4.1-flash`; the list is fetched live from `GET https://opencode.ai/inference/go/v1/models`), and click **Connect**.
+3. The key is validated against `GET /inference/go/v1/usage` and saved **only on this Mac** in git-ignored `data/chat_config.json` (permissions `600`). It is never returned by the API, written to logs, or committed to git. The sheet shows 5-hour / weekly / monthly Go usage meters and a **Disconnect** button.
+4. Ask away. Every question rebuilds the snapshot from SQLite; changing the 7D/14D/30D range changes the next message's window. **Clear** starts a new conversation (`ses_…` session id).
+
+Environment fallback (if you prefer `.env`): `OPENCODE_API_KEY` (or `OPENCODE_GO_API_KEY`) and `OPENCODE_GO_MODEL`; `OPENCODE_GO_BASE_URL` and `CHAT_CONFIG_PATH` exist for tests/advanced setups.
+
+### What gets sent & privacy
+
+- Only when you send a chat message: the message, last 20 turns of conversation history, and the compact health snapshot (vitals for the selected range, recent activities, notes, latest evaluation). Garmin credentials/tokens in `.garmin_tokens/` are never sent.
+- Model retention varies by model in Go's catalog; the default DeepSeek V4.1 Flash is listed as 0-day retention (ZDR) at the time of writing. Check the Console Go page for the current list.
+- Actionable error messages appear right in the chat: 401 rejected/revoked key (open settings to update it), 403 key not covered by an active Go subscription or model restricted by workspace privacy settings, 429 usage/rate limit (reset times come from the usage endpoint), 402 balance.
+
+### Chat API endpoints
+
+| Method & path | Purpose |
+| --- | --- |
+| `GET /api/chat/status` | `{ configured, provider, model, source, key_hint, usage, default_model }` — no secret; includes Go usage meters when configured. |
+| `GET /api/chat/models` | `{ models: [{ id, name, family, context, description, zdr }], fallback, default_model }` for the model picker. |
+| `POST /api/chat/config` | Body `{ "api_key": "oc_sk_…", "model": "deepseek-v4.1-flash" }` — validates the key/subscription/model, saves locally, returns status. 401/403/400/502 on problems. Omit `api_key` to change only the model. |
+| `DELETE /api/chat/config` | Forget the saved key/model (`env` fallback still applies if set). |
+| `POST /api/chat` | Non-streaming: body `{ "messages": [{role, content}], "days": 14, "session_id": "ses_…" }` → `{ reply, model, provider, session_id, usage }`. |
+| `POST /api/chat/stream` | Same body; returns SSE `data:` events: `{"type":"delta","text":…}`, then `{"type":"done","reply",…,"usage"}`, or `{"type":"error","message","status"}`. |
+
+---
+
 ## Use it from OpenCode (MCP) — no Ollama needed
 
 Instead of configuring an LLM provider for the dashboard's **Evaluate** button, you can let **OpenCode itself** read and analyze your Garmin Vitals data with whatever model OpenCode is already using. This is done with a local **MCP server** (`backend/app/mcp_server.py`), registered in the repo-root `opencode.json`:
@@ -426,6 +469,12 @@ All responses are JSON. The server binds to `127.0.0.1:8000` by default (`HOST`/
 | `GET /api/evaluations/latest` | Most recent evaluation row (with parsed `observations`/`recommendations` arrays), or `null`. |
 | `POST /api/notes` | Body: `{ "text": "...", "mood": 4, "energy": 3, "source": "iphone" }` (`mood`/`energy` optional 1–5). Inserts a note for today and returns it. |
 | `GET /api/notes?days=7` | Recent notes, newest first. |
+| `GET /api/chat/status` | OpenCode Go chat state (configured, model, masked key hint, usage meters). |
+| `GET /api/chat/models` | OpenCode Go chat model list for the picker. |
+| `POST /api/chat/config` | Validate + save an OpenCode Go API key and/or model locally (`data/chat_config.json`, 0600). |
+| `DELETE /api/chat/config` | Disconnect / remove the saved chat key. |
+| `POST /api/chat` | Grounded non-streaming chat completion over the last `days`. |
+| `POST /api/chat/stream` | Grounded streaming chat completion (SSE: delta / done / error). |
 
 The Web UI is also at `http://127.0.0.1:8000/` and interactive API docs at `http://127.0.0.1:8000/docs`.
 
@@ -458,6 +507,13 @@ curl -X POST http://127.0.0.1:8000/api/notes \
   -d '{"text": "Slept great, legs feel fresh", "mood": 4, "energy": 4, "source": "iphone"}'
 
 curl "http://127.0.0.1:8000/api/notes?days=7"
+
+# OpenCode Go chat status / models (no key exposed)
+curl http://127.0.0.1:8000/api/chat/status
+curl http://127.0.0.1:8000/api/chat/models
+curl -X POST http://127.0.0.1:8000/api/chat/stream \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"How did I sleep this week?"}],"days":14,"session_id":"ses_demo1"}'
 ```
 
 ---
@@ -527,6 +583,10 @@ The Web UI is responsive and designed to work in mobile Safari.
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | empty / `gemini-2.5-flash` | Gemini settings. |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | empty / `gpt-4o-mini` | OpenAI settings. |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | empty / `claude-3-5-haiku-latest` | Anthropic settings. |
+| `OPENCODE_API_KEY` | empty (optional) | Fallback OpenCode Go key (`oc_sk_…`, permission Models only). Normally set via the app's **Connect OpenCode Go** sheet, which saves to `data/chat_config.json` (git-ignored, mode 600). Also accepts `OPENCODE_GO_API_KEY`. |
+| `OPENCODE_GO_MODEL` | `deepseek-v4.1-flash` | Default OpenCode Go chat model (overridden by the saved model in the app). |
+| `OPENCODE_GO_BASE_URL` | `https://opencode.ai/inference/go` | Advanced/testing override for the Go inference base URL. |
+| `CHAT_CONFIG_PATH` | `./data/chat_config.json` | Where the locally saved chat key/model live (advanced override). |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins, or `*` for any (local SwiftUI / Web / LAN testing). |
 
 Notes:
@@ -555,6 +615,12 @@ Dates are stored as `YYYY-MM-DD`; timestamps as UTC ISO-8601 (`2026-01-31T07:15:
 | macOS app / Web UI says backend offline | Start the server: `cd backend && source .venv/bin/activate && uvicorn app.main:app --reload`. Confirm `curl http://127.0.0.1:8000/api/health`. In the macOS app, open the gear sheet and confirm the server URL. |
 | `Address already in use` on port 8000 | Another process is using the port. Stop it (`lsof -i :8000`) or change `PORT` in `.env` and update the macOS app's Settings sheet. |
 | `swift build` fails with `external macro implementation type 'SwiftUIMacros.StateMacro' could not be found` | Command Line Tools only + newer SDK. Use `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk swift build` (or install full Xcode). See [Swift build note](#swift-build-note). |
+| Need to rotate/update the OpenCode Go key | Open the dashboard chat's key button (or click **Connect OpenCode Go** in the chat panel) → paste the new `oc_sk_…` key → **Save & Test**. The saved key is replaced in place; **Disconnect** removes it. Console API keys can't be auto-refreshed, so when one expires create a new key in [OpenCode Console](https://opencode.ai/console) → API keys. |
+| Chat says "Connect OpenCode Go to start chatting" | Click the **Connect OpenCode Go** button and paste a Console API key (`oc_sk_…`, Models only) from a workspace with an active Go subscription. |
+| Chat error 401 / "rejected the API key" | The key was revoked, expired, or mistyped. Create a new key in Console and update it in the chat settings sheet. |
+| Chat error 403 / not covered by Go / model restricted | Use a personal API key from the workspace that has the Go subscription (Go Teams: any member's personal key). If OpenCode mentions region/privacy restrictions, adjust the workspace's privacy settings or pick another model in the sheet. |
+| Chat error 429 / usage limit reached | You hit Go's 5-hour, weekly, or monthly allowance. The settings sheet shows usage meters; the message includes reset info when available. Switch models or wait for the reset. |
+| Model picker is empty or shows fallback list | The public Go models endpoint (`https://opencode.ai/inference/go/v1/models`) couldn't be reached; a built-in fallback list is shown. You can retry by reopening the sheet. |
 | `LLM_PROVIDER=ollama` → 502 / "is Ollama running" | Run `ollama serve`, `ollama pull llama3.2`, verify `curl http://127.0.0.1:11434/api/tags`. Or set `LLM_PROVIDER=mock` for offline briefs. |
 | `GEMINI_API_KEY is not set` / `OPENAI_API_KEY is not set` / `ANTHROPIC_API_KEY is not set` | Add the key to `.env` and restart the backend, or switch `LLM_PROVIDER`. |
 | Garmin token expired / Sync asks you to reconnect | The menu bar app opens the **Garmin Verification/Reconnect** sheet automatically when Sync returns 401. Enter your password (and MFA code if asked). No Terminal needed. The CLI equivalent is `.venv/bin/python scripts/garmin_login.py` from `backend/`. |
@@ -572,8 +638,8 @@ Dates are stored as `YYYY-MM-DD`; timestamps as UTC ISO-8601 (`2026-01-31T07:15:
 
 ## Privacy, safety & future extensions
 
-- **Local-first:** SQLite, the Web UI and the macOS app all run on your machine. Only the AI evaluation step contacts an external service, and only when `LLM_PROVIDER` is set to a cloud provider; `mock` and `ollama` stay fully local.
-- **Secrets:** `.env`, token caches, databases and build artifacts are git-ignored. Never commit them.
+- **Local-first:** SQLite, the Web UI and the macOS app all run on your machine. Your Garmin data is sent to Garmin Connect only to fetch watch data, and to OpenCode Go (or another LLM provider you configure) only when you run an evaluation or send a chat message; `mock` and `ollama` stay fully local.
+- **Secrets:** `.env`, `data/chat_config.json`, `.garmin_tokens/`, databases and build artifacts are git-ignored. Never commit them. OpenCode Go keys are stored only locally (mode `600`) and shown only as a masked hint; Garmin passwords are never stored.
 - **Not medical advice:** the AI brief is a recovery/energy reflection, not a diagnosis. The system prompt explicitly forbids medical diagnosis.
 
 Hooks kept clean for future phases:

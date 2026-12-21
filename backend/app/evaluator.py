@@ -109,7 +109,12 @@ _ACTIVITY_KEYS = (
 )
 
 
-def _build_payload(days: int) -> dict[str, Any]:
+def build_health_payload(days: int) -> dict[str, Any]:
+    """Compact JSON snapshot of the last ``days`` of vitals, activities and notes.
+
+    Shared by the evaluator and the in-app chat so both ground answers in the
+    same real database fields.
+    """
     vitals = db.get_daily_vitals(days)
     activities = db.get_recent_activities(10)
     notes = db.get_notes(days=days, limit=20)
@@ -655,7 +660,7 @@ def evaluate_vitals(days: int = 7) -> dict[str, Any]:
     days = max(1, min(int(days), 90))
     provider = (settings.llm_provider or "ollama").strip().lower()
 
-    payload = _build_payload(days)
+    payload = build_health_payload(days)
 
     if provider == "mock":
         result, model = _mock_evaluation(payload)

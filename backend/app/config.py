@@ -63,6 +63,10 @@ class Settings:
     anthropic_api_key: str
     anthropic_model: str
     cors_origins: tuple[str, ...]
+    opencode_api_key: str
+    opencode_go_model: str
+    opencode_go_base_url: str
+    chat_config_path: Path
 
     @property
     def web_dir(self) -> Path:
@@ -93,6 +97,15 @@ def get_settings() -> Settings:
         anthropic_api_key=_env_str("ANTHROPIC_API_KEY"),
         anthropic_model=_env_str("ANTHROPIC_MODEL", "claude-3-5-haiku-latest") or "claude-3-5-haiku-latest",
         cors_origins=origins,
+        opencode_api_key=_env_str("OPENCODE_API_KEY") or _env_str("OPENCODE_GO_API_KEY"),
+        opencode_go_model=_env_str("OPENCODE_GO_MODEL", "deepseek-v4.1-flash") or "deepseek-v4.1-flash",
+        opencode_go_base_url=(
+            _env_str("OPENCODE_GO_BASE_URL", "https://opencode.ai/inference/go")
+            or "https://opencode.ai/inference/go"
+        ).rstrip("/"),
+        chat_config_path=_resolve_path(
+            _env_str("CHAT_CONFIG_PATH", "./data/chat_config.json"), "./data/chat_config.json"
+        ),
     )
 
 

@@ -13,14 +13,15 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import db, evaluator, garmin_auth, garmin_sync
+from . import chat, db, evaluator, garmin_auth, garmin_sync
 from .config import get_settings
 
 logger = logging.getLogger("garmin_vitals")
@@ -78,6 +79,22 @@ class GarminLoginRequest(BaseModel):
 class GarminMfaRequest(BaseModel):
     login_id: str = Field(min_length=8, max_length=128)
     code: str = Field(min_length=1, max_length=16)
+
+
+class ChatConfigRequest(BaseModel):
+    api_key: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, max_length=128)
+
+
+class ChatMessageIn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessageIn] = Field(min_length=1, max_length=40)
+    days: int = Field(default=14, ge=1, le=90)
+    session_id: str | None = Field(default=None, max_length=128)
 
 
 class NoteCreate(BaseModel):
@@ -228,6 +245,69 @@ def create_note(note: NoteCreate) -> dict:
 def notes(days: int = Query(default=7, ge=1, le=365)) -> list[dict]:
     """Recent notes, newest first."""
     return db.get_notes(days=days)
+
+
+# ---------------------------------------------------------------------------
+# OpenCode Go chat (streaming, grounded in the local DB snapshot)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/chat/status")
+def chat_status() -> dict:
+    """OpenCode Go connection state: configured, model, masked key hint, Go usage meters."""
+    return chat.chat_status()
+
+
+@app.get("/api/chat/models")
+def chat_models() -> dict:
+    """Available OpenCode Go chat models for the model picker."""
+    return chat.fetch_models()
+
+
+@app.post("/api/chat/config")
+def chat_config(req: ChatConfigRequest) -> dict:
+    """Validate and save an OpenCode Go API key and/or model (stored locally, 0600)."""
+    try:
+        return chat.save_chat_config(req.api_key, req.model)
+    except chat.ChatError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.delete("/api/chat/config")
+def chat_disconnect() -> dict:
+    """Forget the locally saved OpenCode Go API key/model."""
+    try:
+        return chat.disconnect_chat_config()
+    except chat.ChatError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/chat")
+def chat_complete(req: ChatRequest) -> dict:
+    """Non-streaming chat completion grounded in the last `days` of health data."""
+    messages = [m.model_dump() for m in req.messages]
+    try:
+        return chat.complete_chat(messages, req.days, req.session_id)
+    except chat.ChatError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/chat/stream")
+def chat_stream(req: ChatRequest):
+    """Streaming chat via Server-Sent Events (delta / done / error events)."""
+    messages = [m.model_dump() for m in req.messages]
+    try:
+        prepared = chat.prepare_chat(messages, req.days, req.session_id, stream=True)
+    except chat.ChatError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return StreamingResponse(
+        chat.stream_prepared(prepared),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover - convenience runner

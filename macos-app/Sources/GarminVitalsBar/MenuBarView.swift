@@ -271,6 +271,7 @@ struct MenuBarView: View {
                 vitalsGrid
                 secondaryStatsRow
                 readinessStrip
+                askAIButton
 
                 if let status = store.statusMessage, store.errorMessage == nil {
                     Label(status, systemImage: "checkmark.circle.fill")
@@ -533,6 +534,49 @@ struct MenuBarView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.gvGreen.opacity(0.24), lineWidth: 1)
         )
+    }
+
+    // MARK: Ask AI
+
+    private var askAIButton: some View {
+        Button {
+            store.requestChatFocus()
+            openWindow(id: "dashboard")
+            NSApp.activate()
+            dismiss()
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.gvGreen)
+                Text("Ask AI about your data")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.gvText)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color.gvMuted)
+            }
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.gvGreen.opacity(0.16), Color.gvSky.opacity(0.08)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(Color.gvGreen.opacity(0.32), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open the dashboard chat (OpenCode Go)")
     }
 
     // MARK: Actions

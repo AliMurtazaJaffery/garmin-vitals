@@ -195,6 +195,116 @@ final class APIClient: @unchecked Sendable {
         let body = try encoder.encode(GarminMfaRequest(loginId: loginId, code: code))
         return try await request(path: "/api/garmin/login/mfa", method: "POST", bodyData: body, timeout: 90)
     }
+
+    // MARK: OpenCode Go chat
+
+    func fetchChatStatus() async throws -> ChatStatusResponse {
+        try await request(path: "/api/chat/status", timeout: 20)
+    }
+
+    func fetchChatModels() async throws -> ChatModelsResponse {
+        try await request(path: "/api/chat/models", timeout: 25)
+    }
+
+    func saveChatConfig(apiKey: String?, model: String?) async throws -> ChatStatusResponse {
+        let body = try encoder.encode(ChatConfigRequest(apiKey: apiKey, model: model))
+        return try await request(path: "/api/chat/config", method: "POST", bodyData: body, timeout: 30)
+    }
+
+    func deleteChatConfig() async throws -> ChatStatusResponse {
+        try await request(path: "/api/chat/config", method: "DELETE", timeout: 20)
+    }
+
+    /// Streams chat events from `/api/chat/stream` (SSE data lines decoded to ChatStreamEvent).
+    func streamChat(
+        messages: [ChatRequestMessage],
+        days: Int,
+        sessionId: String
+    ) -> AsyncThrowingStream<ChatStreamEvent, Error> {
+        let session = self.session
+        let decoder = self.decoder
+        let encoder = self.encoder
+        let baseURL = self.baseURL
+
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    guard let url = URL(string: "/api/chat/stream", relativeTo: baseURL)?.absoluteURL else {
+                        throw APIError.invalidURL(baseURL.absoluteString)
+                    }
+                    var request = URLRequest(url: url)
+                    request.httpMethod = "POST"
+                    request.timeoutInterval = 180
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    request.httpBody = try encoder.encode(
+                        ChatRequest(messages: messages, days: days, sessionId: sessionId)
+                    )
+
+                    let bytes: URLSession.AsyncBytes
+                    let response: URLResponse
+                    do {
+                        (bytes, response) = try await session.bytes(for: request)
+                    } catch is CancellationError {
+                        continuation.finish()
+                        return
+                    } catch let error as URLError where error.code == .cancelled {
+                        continuation.finish()
+                        return
+                    } catch {
+                        throw APIError.offline(baseURL.absoluteString)
+                    }
+
+                    guard let http = response as? HTTPURLResponse else {
+                        throw APIError.invalidResponse
+                    }
+                    guard (200..<300).contains(http.statusCode) else {
+                        var data = Data()
+                        do {
+                            for try await byte in bytes {
+                                data.append(byte)
+                                if data.count >= 8192 { break }
+                            }
+                        } catch {
+                            // fall through with whatever we got
+                        }
+                        var message = String(data: data, encoding: .utf8) ?? "Request failed (\(http.statusCode))"
+                        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                           let detail = object["detail"] {
+                            if let text = detail as? String {
+                                message = text
+                            } else {
+                                message = String(describing: detail)
+                            }
+                        }
+                        throw APIError.server(http.statusCode, message)
+                    }
+
+                    for try await line in bytes.lines {
+                        if Task.isCancelled { break }
+                        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard trimmed.hasPrefix("data:") else { continue }
+                        let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                        guard !payload.isEmpty, let payloadData = payload.data(using: .utf8) else { continue }
+                        if let event = try? decoder.decode(ChatStreamEvent.self, from: payloadData) {
+                            continuation.yield(event)
+                            if event.type == "done" || event.type == "error" {
+                                break
+                            }
+                        }
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
 }
 
 // MARK: - App store
@@ -225,6 +335,19 @@ final class AppStore: ObservableObject {
     @Published var showGarminLogin = false
     @Published var garminLoginReason: String?
     @Published var garminLoginWasForSync = false
+    // Chat (OpenCode Go)
+    @Published var chatMessages: [ChatMessage] = []
+    @Published var chatStatus: ChatStatusResponse?
+    @Published var chatStatusLoaded = false
+    @Published var chatStatusError: String?
+    @Published var chatModels: [ChatModelInfo] = []
+    @Published var chatModelsLoading = false
+    @Published var chatModelsFallback = false
+    @Published var chatModelsError: String?
+    @Published var isChatStreaming = false
+    @Published var chatError: String?
+    @Published var showOpenCodeGoSheet = false
+    @Published var focusChatRequest = 0
     @Published private(set) var baseURLString: String {
         didSet { UserDefaults.standard.set(baseURLString, forKey: Self.baseURLKey) }
     }
@@ -232,6 +355,8 @@ final class AppStore: ObservableObject {
     private var client: APIClient
     private var autoRefreshTask: Task<Void, Never>?
     private var lastRefresh = Date.distantPast
+    private var chatSessionId = "ses_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    private var chatTask: Task<Void, Never>?
 
     init() {
         let saved = UserDefaults.standard.string(forKey: Self.baseURLKey) ?? Self.defaultBaseURL
@@ -264,6 +389,14 @@ final class AppStore: ObservableObject {
 
     var garminAccountEmail: String? { garminStatus?.email }
 
+    var chatConfigured: Bool { chatStatus?.configured == true }
+
+    var chatModelDisplayName: String {
+        let id = chatStatus?.model ?? chatStatus?.defaultModel ?? "deepseek-v4.1-flash"
+        if let match = chatModels.first(where: { $0.id == id }) { return match.name }
+        return id
+    }
+
     /// True when we have never successfully talked to the backend (or it dropped).
     var isOffline: Bool { health == nil }
 
@@ -287,6 +420,12 @@ final class AppStore: ObservableObject {
         errorMessage = nil
         statusMessage = nil
         lastRefresh = .distantPast
+        chatStatus = nil
+        chatStatusLoaded = false
+        chatStatusError = nil
+        chatModels = []
+        chatModelsError = nil
+        clearChat()
         Task { await refreshAll() }
     }
 
@@ -477,5 +616,186 @@ final class AppStore: ObservableObject {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             return false
         }
+    }
+
+    // MARK: Chat (OpenCode Go)
+
+    func requestChatFocus() {
+        focusChatRequest += 1
+    }
+
+    func loadChatStatus() async {
+        do {
+            let status = try await client.fetchChatStatus()
+            chatStatus = status
+            chatStatusLoaded = true
+            chatStatusError = nil
+        } catch {
+            chatStatusLoaded = true
+            if chatStatus == nil {
+                chatStatusError = friendlyMessage(error)
+            }
+        }
+    }
+
+    func loadChatModels(force: Bool = false) async {
+        if chatModelsLoading { return }
+        if !force && !chatModels.isEmpty { return }
+        chatModelsLoading = true
+        chatModelsError = nil
+        defer { chatModelsLoading = false }
+        do {
+            let response = try await client.fetchChatModels()
+            chatModels = response.models
+            chatModelsFallback = response.fallback ?? false
+            if response.models.isEmpty {
+                chatModelsError = "OpenCode Go returned no chat models."
+            }
+        } catch {
+            chatModelsError = friendlyMessage(error)
+        }
+    }
+
+    func saveChatConfig(apiKey: String?, model: String?) async throws -> ChatStatusResponse {
+        let status = try await client.saveChatConfig(apiKey: apiKey, model: model)
+        chatStatus = status
+        chatStatusLoaded = true
+        chatStatusError = nil
+        chatError = nil
+        return status
+    }
+
+    func disconnectChat() async throws -> ChatStatusResponse {
+        let status = try await client.deleteChatConfig()
+        chatStatus = status
+        chatStatusLoaded = true
+        chatStatusError = nil
+        chatError = nil
+        return status
+    }
+
+    func clearChat() {
+        chatTask?.cancel()
+        chatTask = nil
+        isChatStreaming = false
+        chatMessages = []
+        chatError = nil
+        chatSessionId = "ses_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    func stopChatStreaming() {
+        chatTask?.cancel()
+        chatTask = nil
+        isChatStreaming = false
+        if let last = chatMessages.last, last.role == .assistant, last.text.isEmpty {
+            chatMessages.removeLast()
+        }
+    }
+
+    func sendChatMessage(_ rawText: String) {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isChatStreaming else { return }
+        guard chatConfigured else {
+            chatError = "Connect OpenCode Go to start chatting."
+            showOpenCodeGoSheet = true
+            return
+        }
+        chatError = nil
+
+        chatMessages.append(ChatMessage(role: .user, text: text))
+        let assistantId = UUID()
+        chatMessages.append(ChatMessage(id: assistantId, role: .assistant, text: ""))
+        isChatStreaming = true
+
+        let history = chatMessages.dropLast().suffix(20).map {
+            ChatRequestMessage(role: $0.role.rawValue, content: $0.text)
+        }
+        let days = rangeDays
+        let sessionId = chatSessionId
+        let api = client
+
+        chatTask?.cancel()
+        chatTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var accumulated = ""
+            var failed = false
+            do {
+                for try await event in api.streamChat(
+                    messages: Array(history),
+                    days: days,
+                    sessionId: sessionId
+                ) {
+                    if Task.isCancelled { break }
+                    switch event.type {
+                    case "delta":
+                        if let chunk = event.text, !chunk.isEmpty {
+                            accumulated += chunk
+                            self.updateChatMessage(id: assistantId, text: accumulated)
+                        }
+                    case "done":
+                        let finalText = (event.reply?.isEmpty == false ? event.reply! : accumulated)
+                        self.updateChatMessage(id: assistantId, text: finalText)
+                        if let newSession = event.sessionId, !newSession.isEmpty {
+                            self.chatSessionId = newSession
+                        }
+                        if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            failed = true
+                            self.failChat(
+                                message: "OpenCode Go returned an empty reply. Try again.",
+                                assistantId: assistantId
+                            )
+                        }
+                        Task { await self.loadChatStatus() }
+                    case "error":
+                        failed = true
+                        self.failChat(
+                            message: event.message ?? "OpenCode Go returned an error.",
+                            assistantId: assistantId
+                        )
+                    default:
+                        break
+                    }
+                    if failed { break }
+                }
+                if !Task.isCancelled, !failed, accumulated.isEmpty,
+                   let index = self.chatMessages.firstIndex(where: { $0.id == assistantId }),
+                   self.chatMessages[index].text.isEmpty {
+                    self.failChat(
+                        message: "OpenCode Go returned an empty reply. Try again.",
+                        assistantId: assistantId
+                    )
+                }
+            } catch is CancellationError {
+                // User stopped the stream; keep any partial text.
+            } catch {
+                if !Task.isCancelled {
+                    self.failChat(message: self.friendlyMessage(error), assistantId: assistantId)
+                }
+            }
+            if !Task.isCancelled {
+                self.isChatStreaming = false
+                self.chatTask = nil
+            }
+        }
+    }
+
+    private func updateChatMessage(id: UUID, text: String) {
+        guard let index = chatMessages.firstIndex(where: { $0.id == id }) else { return }
+        chatMessages[index].text = text
+    }
+
+    private func failChat(message: String, assistantId: UUID) {
+        chatError = message
+        if let index = chatMessages.firstIndex(where: { $0.id == assistantId }),
+           chatMessages[index].text.isEmpty {
+            chatMessages.remove(at: index)
+        }
+    }
+
+    private func friendlyMessage(_ error: Error) -> String {
+        if let apiError = error as? APIError {
+            return apiError.friendlyMessage
+        }
+        return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 }
