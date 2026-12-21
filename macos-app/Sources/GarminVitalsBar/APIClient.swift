@@ -345,6 +345,7 @@ final class AppStore: ObservableObject {
     @Published var chatModelsFallback = false
     @Published var chatModelsError: String?
     @Published var isChatStreaming = false
+    @Published var isSwitchingModel = false
     @Published var chatError: String?
     @Published var showOpenCodeGoSheet = false
     @Published var focusChatRequest = 0
@@ -661,11 +662,33 @@ final class AppStore: ObservableObject {
             chatStatus = status
             chatStatusLoaded = true
             chatStatusError = nil
+            if status.configured && chatModels.isEmpty && !chatModelsLoading {
+                await loadChatModels()
+            }
         } catch {
             chatStatusLoaded = true
             if chatStatus == nil {
                 chatStatusError = friendlyMessage(error)
             }
+        }
+    }
+
+    /// Switch the OpenCode Go model without re-entering the key. Applies to chat and AI briefs.
+    func switchChatModel(to modelId: String) async -> Bool {
+        guard chatStatus?.configured == true, !isSwitchingModel, !isChatStreaming else { return false }
+        if modelId == chatStatus?.model { return true }
+        isSwitchingModel = true
+        defer { isSwitchingModel = false }
+        do {
+            let status = try await client.saveChatConfig(apiKey: nil, model: modelId)
+            chatStatus = status
+            chatError = nil
+            let name = chatModels.first(where: { $0.id == modelId })?.name ?? modelId
+            statusMessage = "AI model: \(name)"
+            return true
+        } catch {
+            chatError = "Couldn't switch model: \(friendlyMessage(error))"
+            return false
         }
     }
 

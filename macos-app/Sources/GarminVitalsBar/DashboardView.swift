@@ -291,18 +291,27 @@ struct DashboardView: View {
         let evaluation = store.latestEvaluation
         let aiChecking = store.evaluatorUsesOpenCodeGo && !store.chatStatusLoaded
         let needsKey = store.aiNeedsOpenCodeKey
-        let trailing: String = {
-            if needsKey { return "OpenCode Go" }
-            if aiChecking { return "" }
-            guard !store.evaluatorUsesOpenCodeGo || store.chatConfigured else { return "" }
-            guard let evaluation else { return "" }
-            let provider = evaluation.provider ?? "—"
-            let model = evaluation.model ?? "—"
-            return "\(provider) · \(model)"
-        }()
 
         return VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("AI Recovery Brief", trailing: trailing)
+            HStack(alignment: .center, spacing: 8) {
+                Text("AI Recovery Brief")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color.gvText)
+                Spacer(minLength: 6)
+                if needsKey {
+                    Text("OpenCode Go")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.gvMuted)
+                } else if !aiChecking {
+                    if store.evaluatorUsesOpenCodeGo && store.chatConfigured {
+                        ModelSwitcherMenu()
+                    } else if let evaluation {
+                        Text("\(evaluation.provider ?? "—") · \(evaluation.model ?? "—")")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.gvMuted)
+                    }
+                }
+            }
             if aiChecking {
                 HStack(spacing: 9) {
                     ProgressView()

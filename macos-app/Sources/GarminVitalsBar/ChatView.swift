@@ -45,7 +45,7 @@ struct AskAIChatView: View {
                 .foregroundStyle(Color.gvText)
 
             if store.chatConfigured {
-                badge(icon: "sparkles", text: store.chatModelDisplayName, tint: .gvGreen)
+                ModelSwitcherMenu()
                 if let rolling = store.chatStatus?.usage?.rolling, let percent = rolling.percent {
                     badge(
                         icon: "timer",
@@ -395,6 +395,69 @@ struct AskAIChatView: View {
         guard !text.isEmpty, !store.isChatStreaming else { return }
         draft = ""
         store.sendChatMessage(text)
+    }
+}
+
+// MARK: - Model switcher (dropdown)
+
+/// Compact dropdown showing the active OpenCode Go model. Selecting a model saves it
+/// immediately (no key needed) and applies to future chat messages and AI briefs.
+struct ModelSwitcherMenu: View {
+    @EnvironmentObject private var store: AppStore
+
+    var body: some View {
+        Menu {
+            if store.chatModels.isEmpty {
+                Button {
+                    Task { await store.loadChatModels(force: true) }
+                } label: {
+                    Label("Load models", systemImage: "arrow.clockwise")
+                }
+            } else {
+                ForEach(store.chatModels) { model in
+                    Button {
+                        Task { _ = await store.switchChatModel(to: model.id) }
+                    } label: {
+                        if model.id == store.chatStatus?.model {
+                            Label(model.name, systemImage: "checkmark")
+                        } else {
+                            Text(model.name)
+                        }
+                    }
+                }
+                Divider()
+                Button {
+                    Task { await store.loadChatModels(force: true) }
+                } label: {
+                    Label("Refresh model list", systemImage: "arrow.clockwise")
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(store.chatModelDisplayName)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                if store.isSwitchingModel {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+            }
+            .foregroundStyle(Color.gvGreen)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Color.gvGreen.opacity(0.12), in: Capsule())
+            .overlay(Capsule().stroke(Color.gvGreen.opacity(0.28), lineWidth: 1))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(store.isSwitchingModel || store.isChatStreaming || store.isEvaluating)
+        .help("Switch AI model — applies to chat and the AI Recovery Brief")
     }
 }
 
