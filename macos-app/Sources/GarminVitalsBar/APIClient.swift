@@ -169,6 +169,19 @@ final class APIClient: @unchecked Sendable {
         )
     }
 
+    /// Contextual AI analysis for a chart, averages card, current section, history or single activity.
+    func analyzeInsight(scope: String, focus: String, days: Int, activityId: String?) async throws -> InsightAnalysisResponse {
+        let body = try encoder.encode(
+            InsightAnalysisRequest(scope: scope, focus: focus, days: days, activityId: activityId)
+        )
+        return try await request(
+            path: "/api/analyze",
+            method: "POST",
+            bodyData: body,
+            timeout: 180
+        )
+    }
+
     /// Refresh the last `days` days, or backfill the entire Garmin archive when `full` is true.
     func triggerSync(days: Int = 14, full: Bool = false) async throws -> SyncResponse {
         let query = full ? "full=true&days=30" : "days=\(days)"
@@ -338,10 +351,22 @@ final class AppStore: ObservableObject {
     /// 3650 is the "All" sentinel (all local history).
     static let allowedRanges = [7, 14, 30, 60, 90, 180, 365, 3650]
     static let allRangeDays = 3650
-    /// Local AI context-window presets (the AI section has its own selector).
-    static let allowedAIRanges = [7, 14, 30, 60, 90]
-    static let defaultAIRange = 14
+    /// Local AI context-window presets (the AI tab has its own selector).
+    /// Default is the full archive; the trailing-day options narrow it.
+    static let allowedAIRanges = [7, 14, 30, 60, 90, 180, 365, 3650]
+    static let defaultAIRange = 3650
     static let quickSyncDays = 14
+
+    /// Human-readable description of a saved/requested range (0 or All sentinel = all history).
+    static func rangeDisplay(_ days: Int?) -> String {
+        guard let days else { return "Selected period" }
+        if days <= 0 || days >= allRangeDays { return "All history" }
+        switch days {
+        case 365: return "Last 1Y"
+        case 180: return "Last 6M"
+        default: return "Last \(days) days"
+        }
+    }
 
     static func rangeLabel(_ range: Int) -> String {
         switch range {
@@ -381,6 +406,10 @@ final class AppStore: ObservableObject {
     @Published var activityAnalyses: [String: ActivityAnalysisResponse] = [:]
     @Published var activityAnalysisLoadingKey: String?
     @Published var activityAnalysisErrors: [String: String] = [:]
+    /// Cached contextual AI analyses (charts, averages, current values, history, single activities).
+    @Published var insightAnalyses: [String: InsightAnalysisResponse] = [:]
+    @Published var insightAnalysisLoadingKey: String?
+    @Published var insightAnalysisErrors: [String: String] = [:]
 
     // UI state
     @Published var isLoading = false
@@ -452,6 +481,11 @@ final class AppStore: ObservableObject {
         aiRangeDays = days
     }
 
+    /// Friendly phrase for prompts/labels ("your entire archive" or "the last 30D").
+    var aiRangeText: String {
+        aiRangeDays >= Self.allRangeDays ? "your entire archive" : "the last \(Self.rangeLabel(aiRangeDays))"
+    }
+
     var chatConfigured: Bool { chatStatus?.configured == true }
 
     /// True when the evaluator is configured to use OpenCode Go (the default).
@@ -503,6 +537,9 @@ final class AppStore: ObservableObject {
         activityAnalyses = [:]
         activityAnalysisLoadingKey = nil
         activityAnalysisErrors = [:]
+        insightAnalyses = [:]
+        insightAnalysisLoadingKey = nil
+        insightAnalysisErrors = [:]
         clearChat()
         Task { await refreshAll() }
     }
@@ -582,6 +619,8 @@ final class AppStore: ObservableObject {
             statusMessage = "Synced \(result.syncedDays) days · \(activities) activities\(extras)"
             activityAnalyses = [:]
             activityAnalysisErrors = [:]
+            insightAnalyses = [:]
+            insightAnalysisErrors = [:]
             await refreshAll()
         } catch is CancellationError {
             return
@@ -633,6 +672,37 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// Contextual AI analysis (chart/trend, averages, current section, history or single activity).
+    /// Results are cached by the target key; the sheet shows loading/error/result.
+    func analyzeInsight(_ target: AnalysisTarget) async {
+        guard insightAnalysisLoadingKey == nil else { return }
+        let key = target.cacheKey
+        if !chatStatusLoaded { await loadChatStatus() }
+        guard chatConfigured else {
+            insightAnalysisErrors[key] = "Connect OpenCode Go to analyze your data with AI."
+            return
+        }
+        insightAnalysisLoadingKey = key
+        insightAnalysisErrors[key] = nil
+        defer { insightAnalysisLoadingKey = nil }
+        do {
+            let result = try await client.analyzeInsight(
+                scope: target.scope,
+                focus: target.focus,
+                days: target.days,
+                activityId: target.activityId
+            )
+            insightAnalyses[key] = result
+            statusMessage = "AI analysis ready · \(target.title)"
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            insightAnalysisErrors[key] = error.friendlyMessage
+        } catch {
+            insightAnalysisErrors[key] = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
     /// One-time / on-demand full-history backfill from Garmin Connect. Existing
     /// local rows are merged, never deleted.
     func backfillHistory() async {
@@ -648,6 +718,8 @@ final class AppStore: ObservableObject {
             statusMessage = "History backfilled · \(days) days\(start) · \(activities) activities"
             activityAnalyses = [:]
             activityAnalysisErrors = [:]
+            insightAnalyses = [:]
+            insightAnalysisErrors = [:]
             await refreshAll()
         } catch is CancellationError {
             return
@@ -913,7 +985,7 @@ final class AppStore: ObservableObject {
                         }
                     case "done":
                         let finalText = (event.reply?.isEmpty == false ? event.reply! : accumulated)
-                        self.updateChatMessage(id: assistantId, text: finalText)
+                        self.updateChatMessage(id: assistantId, text: finalText, dataWindow: event.window)
                         if let newSession = event.sessionId, !newSession.isEmpty {
                             self.chatSessionId = newSession
                         }
@@ -958,9 +1030,12 @@ final class AppStore: ObservableObject {
         }
     }
 
-    private func updateChatMessage(id: UUID, text: String) {
+    private func updateChatMessage(id: UUID, text: String, dataWindow: DataWindowInfo? = nil) {
         guard let index = chatMessages.firstIndex(where: { $0.id == id }) else { return }
         chatMessages[index].text = text
+        if let dataWindow {
+            chatMessages[index].dataWindow = dataWindow
+        }
     }
 
     private func failChat(message: String, assistantId: UUID) {

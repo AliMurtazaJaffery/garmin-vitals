@@ -227,7 +227,7 @@ struct AskAIChatView: View {
                 Image(systemName: "bubble.left.and.text.bubble.right.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.gvGreen)
-                Text("Ask about your last \(store.aiRangeDays) days — sleep, HRV, training, stress or recovery.")
+                Text("Ask about \(store.aiRangeText) — sleep, HRV, training, stress or recovery. You can also name a period like \"in September\" or \"last 60 days\".")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.gvText.opacity(0.9))
             }
@@ -304,7 +304,7 @@ struct AskAIChatView: View {
     }
 
     private var footerHint: String {
-        "Reading your last \(store.aiRangeDays) days + activities and notes · sent to OpenCode Go (\(store.chatModelDisplayName)) · not medical advice"
+        "Reading \(store.aiRangeText) + activities and notes · sent to OpenCode Go (\(store.chatModelDisplayName)) · not medical advice"
     }
 
     private var inputRow: some View {
@@ -512,6 +512,18 @@ private struct ChatBubbleRow: View {
                             .lineSpacing(3)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
+                        if !isStreaming, let window = message.dataWindow,
+                           let label = window.label, !label.isEmpty {
+                            HStack(spacing: 4) {
+                                Image(systemName: "calendar")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text("Data: \(label)")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(window.matchedFromMessage == true ? Color.gvGreen.opacity(0.9) : Color.gvMuted)
+                            .padding(.top, 2)
+                        }
                     }
                 }
                 .padding(.horizontal, 12)

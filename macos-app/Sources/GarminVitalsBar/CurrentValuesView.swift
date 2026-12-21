@@ -7,6 +7,7 @@ import SwiftUI
 
 struct CurrentValuesView: View {
     @EnvironmentObject private var store: AppStore
+    @State private var insightTarget: AnalysisTarget?
 
     private struct ValueItem: Identifiable {
         let id = UUID()
@@ -43,6 +44,7 @@ struct CurrentValuesView: View {
         let subtitle: String
         let icon: String
         let accent: Color
+        let focusKey: String
         let badge: String?
         let badgeKey: String?
         let badgeTint: Color
@@ -54,6 +56,7 @@ struct CurrentValuesView: View {
             subtitle: String,
             icon: String,
             accent: Color,
+            focusKey: String,
             badge: String? = nil,
             badgeKey: String? = nil,
             badgeTint: Color = .gvGreen,
@@ -64,6 +67,7 @@ struct CurrentValuesView: View {
             self.subtitle = subtitle
             self.icon = icon
             self.accent = accent
+            self.focusKey = focusKey
             self.badge = badge
             self.badgeKey = badgeKey
             self.badgeTint = badgeTint
@@ -128,6 +132,10 @@ struct CurrentValuesView: View {
                     .gvCard()
             }
         }
+        .sheet(item: $insightTarget) { target in
+            AIAnalysisSheet(target: target)
+                .environmentObject(store)
+        }
     }
 
     // MARK: Section cards (stacked vertically)
@@ -168,6 +176,29 @@ struct CurrentValuesView: View {
                     .background(Capsule().fill(section.badgeTint.opacity(0.12)))
                     .overlay(Capsule().stroke(section.badgeTint.opacity(0.3), lineWidth: 1))
                 }
+                Button {
+                    insightTarget = AnalysisTarget(
+                        scope: "current",
+                        focus: section.focusKey,
+                        days: 14,
+                        title: "Current · \(section.title)",
+                        subtitle: "Latest readings + last 14 days context"
+                    )
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Analyze")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.gvGreen)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.gvGreen.opacity(0.12)))
+                    .overlay(Capsule().stroke(Color.gvGreen.opacity(0.3), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help("Analyze these current \(section.title.lowercased()) values with AI")
             }
 
             if section.showsSleepStages {
@@ -451,6 +482,7 @@ struct CurrentValuesView: View {
                 subtitle: "Energy, heart rate variability, stress, readiness and training load",
                 icon: "heart.fill",
                 accent: .gvRose,
+                focusKey: "recovery",
                 badge: trainingStatusBadge,
                 badgeKey: trainingStatusBadge == nil ? nil : "training_status",
                 badgeTint: trainingStatusTint,
@@ -551,6 +583,7 @@ struct CurrentValuesView: View {
                 subtitle: "Last night's sleep quality, stages and overnight recovery",
                 icon: "moon.stars.fill",
                 accent: .gvIndigo,
+                focusKey: "sleep",
                 badge: sleepScoreBadge,
                 badgeKey: sleepScoreBadge == nil ? nil : "sleep_score",
                 badgeTint: sleepQualityTint,
@@ -654,6 +687,7 @@ struct CurrentValuesView: View {
                 subtitle: "Movement, intensity, calories burned and hydration",
                 icon: "flame.fill",
                 accent: .gvAmber,
+                focusKey: "activity",
                 items: [
                     ValueItem(
                         label: "Steps",
@@ -749,6 +783,7 @@ struct CurrentValuesView: View {
                 subtitle: "Fitness, breathing, blood oxygen and body composition",
                 icon: "waveform.path.ecg",
                 accent: .gvSky,
+                focusKey: "cardio",
                 items: [
                     ValueItem(
                         label: "VO₂ max",

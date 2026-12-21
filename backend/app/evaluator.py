@@ -2,9 +2,11 @@
 
 Public entrypoint: ``evaluate_vitals(days: int) -> dict``.
 
-It gathers compact JSON of the last ``days`` of daily vitals, up to 10 recent
-activities and recent notes, asks the configured provider for strict JSON, saves
-the result in the ``evaluations`` table and returns the saved row.
+It gathers a compact JSON snapshot of the full local archive (or the last
+``days`` days / explicit date range) — columnar daily vitals, every activity in
+the window, notes, body composition, personal records, race predictions,
+interval averages and archive totals — asks the configured provider for strict
+JSON, saves the result in the ``evaluations`` table and returns the saved row.
 
 Supported ``LLM_PROVIDER`` values: ``opencode-go`` (default — uses the
 OpenCode Go key/model saved via the app), ``ollama``, ``gemini``,
@@ -17,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -40,6 +43,9 @@ Rules:
 - "summary": 2-3 sentences giving the overall picture and the most important numbers.
 - "observations": 3-5 short bullets (each under ~18 words) naming concrete trends and numbers from the data.
 - "recommendations": 2-4 short, actionable bullets covering focus/work and training/recovery.
+- Check data_window (start_date, end_date, days_recorded, label) to know what period the snapshot covers; the payload may be your entire archive or a user-requested date range.
+- daily_vitals is columnar: dates is the ordered list of days, and every array in columns aligns with dates by index. null means that metric was not recorded that day (never treat null as zero). stats gives per-column count/average/min/max/first/last.
+- activities lists every session in the window; notes are for the window. body_composition, personal_records, race_predictions, averages_by_interval and archive_totals are all-time context — use them when relevant to recovery, training or weight questions.
 
 Return ONLY a valid JSON object (no markdown, no code fences) matching exactly this schema:
 {"readiness_label": "Push | Steady | Recover", "summary": "...", "observations": ["..."], "recommendations": ["..."]}"""
@@ -57,68 +63,9 @@ class EvaluatorError(RuntimeError):
 # Payload
 # ---------------------------------------------------------------------------
 
-_VITAL_KEYS = (
-    "date",
-    "resting_hr",
-    "min_hr",
-    "max_hr",
-    "hrv_status",
-    "hrv_last_night_avg",
-    "hrv_weekly_avg",
-    "body_battery_current",
-    "body_battery_high",
-    "body_battery_low",
-    "body_battery_charged",
-    "body_battery_drained",
-    "stress_avg",
-    "stress_max",
-    "sleep_score",
-    "sleep_duration_sec",
-    "sleep_deep_sec",
-    "sleep_light_sec",
-    "sleep_rem_sec",
-    "sleep_awake_sec",
-    "steps",
-    "calories_total",
-    "calories_active",
-    "distance_m",
-    "spo2_avg",
-    "respiration_avg",
-    "vo2_max",
-    "training_readiness",
-    "steps_goal",
-    "floors_up",
-    "floors_down",
-    "intensity_moderate_min",
-    "intensity_vigorous_min",
-    "intensity_goal_min",
-    "sleep_quality",
-    "sleep_start",
-    "sleep_end",
-    "sleep_need_min",
-    "sleep_avg_hr",
-    "sleep_avg_hrv",
-    "sleep_avg_respiration",
-    "sleep_spo2",
-    "skin_temp_c",
-    "sleep_bb_change",
-    "hrv_five_min_high",
-    "hrv_baseline_low",
-    "hrv_baseline_high",
-    "readiness_level",
-    "readiness_feedback",
-    "acute_load",
-    "chronic_load",
-    "acwr_percent",
-    "acwr_status",
-    "training_status",
-    "fitness_age",
-    "respiration_min",
-    "respiration_max",
-    "hydration_ml",
-)
+_ALL_DAILY_COLUMNS: tuple[str, ...] = tuple(k for k in db.DAILY_VITALS_FIELDS if k != "raw_json")
 
-_ACTIVITY_KEYS = (
+_ACTIVITY_SUMMARY_FIELDS = (
     "activity_id",
     "date",
     "name",
@@ -133,44 +80,329 @@ _ACTIVITY_KEYS = (
 )
 
 
-def build_health_payload(days: int) -> dict[str, Any]:
-    """Compact JSON snapshot of the last ``days`` of vitals, activities and notes.
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
-    Shared by the evaluator and the in-app chat so both ground answers in the
-    same real database fields.
+
+def _compact_number(value: Any) -> Any:
+    if not _is_number(value):
+        return value
+    number = float(value)
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    rounded = round(number, 2)
+    if abs(rounded - round(rounded)) < 1e-9:
+        return int(round(rounded))
+    return rounded
+
+
+def _compact_dict(data: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key in keys:
+        value = data.get(key)
+        if value is None:
+            continue
+        out[key] = _compact_number(value) if not isinstance(value, str) else value
+    return out
+
+
+def _resolve_daily_window(
+    rows: list[dict[str, Any]],
+    days: int | None,
+    start_date: str | None,
+    end_date: str | None,
+) -> tuple[list[dict[str, Any]], str | None, str | None, str]:
+    """Slice daily rows by explicit dates, trailing days (anchored to latest data), or all."""
+    if not rows:
+        if start_date or end_date:
+            return [], start_date, end_date, "selected range (no data)"
+        return [], None, None, "entire archive (no data)"
+    all_start = str(rows[0]["date"])
+    all_end = str(rows[-1]["date"])
+
+    if start_date or end_date:
+        start = start_date or all_start
+        end = end_date or all_end
+        selected = [row for row in rows if start <= str(row["date"]) <= end]
+        if start == end:
+            label = f"on {start}"
+        else:
+            label = f"{start} to {end}"
+        return selected, start, end, label
+
+    requested = int(days or 0)
+    if requested <= 0 or requested >= 3650:
+        return rows, all_start, all_end, "entire archive"
+
+    end_day = date.fromisoformat(all_end)
+    start_iso = (end_day - timedelta(days=requested - 1)).isoformat()
+    selected = [row for row in rows if str(row["date"]) >= start_iso]
+    label = f"last {requested} days ({start_iso} to {all_end})"
+    return selected, start_iso, all_end, label
+
+
+def _columnar_daily(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Efficient columnar encoding: dates + aligned column arrays + compact stats."""
+    if not rows:
+        return {"dates": [], "columns": {}, "stats": {}}
+    dates = [str(row["date"]) for row in rows]
+    columns: dict[str, list[Any]] = {}
+    stats: dict[str, dict[str, Any]] = {}
+    for key in _ALL_DAILY_COLUMNS:
+        values: list[Any] = []
+        has_value = False
+        for row in rows:
+            value = row.get(key)
+            if value is not None:
+                value = _compact_number(value) if not isinstance(value, str) else value
+                has_value = True
+            values.append(value)
+        if not has_value:
+            continue
+        columns[key] = values
+        numbers = [v for v in values if _is_number(v)]
+        if numbers:
+            first = next((v for v in values if _is_number(v)), None)
+            last = next((v for v in reversed(values) if _is_number(v)), None)
+            stats[key] = {
+                "n": len(numbers),
+                "avg": _compact_number(sum(numbers) / len(numbers)),
+                "min": _compact_number(min(numbers)),
+                "max": _compact_number(max(numbers)),
+                "first": _compact_number(first),
+                "last": _compact_number(last),
+            }
+    return {"dates": dates, "columns": columns, "stats": stats}
+
+
+def _compact_activity(row: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if row.get("date"):
+        out["date"] = str(row["date"])[:10]
+    if row.get("activity_type"):
+        out["type"] = str(row["activity_type"])
+    if row.get("name"):
+        out["name"] = str(row["name"])
+    duration = row.get("duration_sec")
+    if _is_number(duration) and duration > 0:
+        out["duration_min"] = _compact_number(float(duration) / 60.0)
+    distance = row.get("distance_m")
+    if _is_number(distance) and distance > 0:
+        out["distance_km"] = _compact_number(float(distance) / 1000.0)
+    for src, dst in (
+        ("avg_hr", "avg_hr"),
+        ("max_hr", "max_hr"),
+        ("calories", "calories"),
+        ("elevation_gain_m", "elevation_m"),
+    ):
+        value = row.get(src)
+        if value is not None:
+            out[dst] = _compact_number(value)
+    pace = row.get("avg_pace_sec_per_km")
+    if _is_number(pace) and pace > 0:
+        out["pace_sec_per_km"] = _compact_number(pace)
+    return out
+
+
+def _activity_summary(activities: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in activities:
+        key = str(row.get("activity_type") or "other")
+        grouped.setdefault(key, []).append(row)
+    result: list[dict[str, Any]] = []
+    for key, rows in sorted(grouped.items(), key=lambda item: (-len(item[1]), item[0])):
+        distances = [float(r["distance_m"]) for r in rows if _is_number(r.get("distance_m"))]
+        durations = [float(r["duration_sec"]) for r in rows if _is_number(r.get("duration_sec"))]
+        calories = [float(r["calories"]) for r in rows if _is_number(r.get("calories"))]
+        hrs = [float(r["avg_hr"]) for r in rows if _is_number(r.get("avg_hr"))]
+        result.append(
+            {
+                "type": key,
+                "sessions": len(rows),
+                "distance_km": _compact_number(sum(distances) / 1000.0),
+                "duration_min": _compact_number(sum(durations) / 60.0),
+                "calories": _compact_number(sum(calories)),
+                "avg_hr": _compact_number(sum(hrs) / len(hrs)) if hrs else None,
+            }
+        )
+    return result
+
+
+def _compact_body_composition() -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for row in db.get_body_composition():
+        item: dict[str, Any] = {}
+        for key in (
+            "calendar_date",
+            "weight_kg",
+            "bmi",
+            "body_fat_pct",
+            "body_water_pct",
+            "bone_mass_kg",
+            "muscle_mass_kg",
+            "visceral_fat",
+            "metabolic_age",
+            "source",
+        ):
+            value = row.get(key)
+            if value is not None:
+                item["date" if key == "calendar_date" else key] = _compact_number(value) if not isinstance(value, str) else value
+        if item:
+            records.append(item)
+    return records
+
+
+def _compact_personal_records() -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for row in db.get_personal_records():
+        item: dict[str, Any] = {}
+        if row.get("label"):
+            item["record"] = row["label"]
+        if row.get("value") is not None:
+            item["value"] = _compact_number(row["value"])
+        if row.get("unit"):
+            item["unit"] = row["unit"]
+        if row.get("achieved_at"):
+            item["achieved"] = str(row["achieved_at"])[:10]
+        if row.get("activity_name"):
+            item["activity"] = row["activity_name"]
+        records.append(item)
+    return records
+
+
+def _compact_race_predictions() -> dict[str, Any] | None:
+    raw = db.get_meta("race_predictions")
+    if not isinstance(raw, dict):
+        return None
+    return {
+        "date": raw.get("calendarDate"),
+        "5k_sec": raw.get("time5K"),
+        "10k_sec": raw.get("time10K"),
+        "half_marathon_sec": raw.get("timeHalfMarathon"),
+        "marathon_sec": raw.get("timeMarathon"),
+    }
+
+
+def _compact_averages() -> list[dict[str, Any]]:
+    keys = (
+        "label",
+        "days",
+        "nights",
+        "avg_sleep_duration_sec",
+        "avg_sleep_score",
+        "avg_deep_sec",
+        "avg_rem_sec",
+        "avg_awake_sec",
+        "avg_sleep_need_min",
+        "avg_hrv_last_night",
+        "avg_resting_hr",
+        "avg_stress",
+        "avg_body_battery",
+        "avg_steps",
+        "avg_calories_active",
+        "avg_training_readiness",
+        "avg_respiration",
+        "avg_vo2_max",
+    )
+    intervals: list[dict[str, Any]] = []
+    for interval in db.get_interval_averages().get("intervals", []):
+        item: dict[str, Any] = {}
+        for key in keys:
+            value = interval.get(key)
+            if value is not None:
+                item[key] = _compact_number(value) if not isinstance(value, str) else value
+        intervals.append(item)
+    return intervals
+
+
+def build_health_payload(
+    days: int = 14,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict[str, Any]:
+    """Compact, complete snapshot of the local archive for the LLM.
+
+    Daily vitals are encoded columnar (dates + aligned column arrays + per-column
+    stats) so years of data stay compact. All activities in the window, notes in
+    the window, body composition, personal records, race predictions, interval
+    averages and all-time archive totals are included in compact form.
     """
-    vitals = db.get_daily_vitals(days)
-    activities = db.get_recent_activities(10)
-    notes = db.get_notes(days=days, limit=20)
+    all_rows = db.get_daily_vitals(0)
+    rows, window_start, window_end, window_label = _resolve_daily_window(
+        all_rows, days, start_date, end_date
+    )
+    if window_start is None and all_rows:
+        window_start = str(all_rows[0]["date"])
+    if window_end is None and all_rows:
+        window_end = str(all_rows[-1]["date"])
+    if window_start is None:
+        window_start = start_date or db.today_str()
+    if window_end is None:
+        window_end = end_date or db.today_str()
 
-    compact_vitals = [{k: row.get(k) for k in _VITAL_KEYS if row.get(k) is not None} for row in vitals]
-    compact_activities = [
-        {k: row.get(k) for k in _ACTIVITY_KEYS if row.get(k) is not None} for row in activities
+    all_activities = db.get_recent_activities(2000)  # newest first
+    window_activities = [
+        row
+        for row in all_activities
+        if str(row.get("date") or "")[:10] >= window_start
+        and str(row.get("date") or "")[:10] <= window_end
     ]
-    compact_notes = [
-        {
-            "date": n.get("date"),
-            "source": n.get("source"),
-            **({"mood": n["mood"]} if n.get("mood") is not None else {}),
-            **({"energy": n["energy"]} if n.get("energy") is not None else {}),
-            "text": str(n.get("text") or "")[:600],
-        }
-        for n in notes
-    ]
+    activities_payload = [_compact_activity(row) for row in reversed(window_activities)]
+
+    all_notes = db.get_notes(days=3650, limit=200)
+    window_notes = []
+    for note in all_notes:
+        note_day = str(note.get("date") or "")[:10]
+        if note_day < window_start or note_day > window_end:
+            continue
+        item: dict[str, Any] = {"date": note_day}
+        if note.get("source"):
+            item["source"] = note["source"]
+        if note.get("mood") is not None:
+            item["mood"] = note["mood"]
+        if note.get("energy") is not None:
+            item["energy"] = note["energy"]
+        item["text"] = str(note.get("text") or "")[:600]
+        window_notes.append(item)
+        if len(window_notes) >= 50:
+            break
+
+    try:
+        archive = db.get_archive_summary()
+    except Exception:  # pragma: no cover - defensive
+        archive = {}
 
     return {
-        "period_days": days,
         "today": db.today_str(),
-        "daily_vitals": compact_vitals,
-        "recent_activities": compact_activities,
-        "recent_notes": compact_notes,
+        "data_window": {
+            "start_date": window_start,
+            "end_date": window_end,
+            "days_recorded": len(rows),
+            "requested_days": int(days or 0),
+            "label": window_label,
+        },
+        "daily_vitals": _columnar_daily(rows),
+        "activities": activities_payload,
+        "activity_summary": _activity_summary(window_activities),
+        "notes": window_notes,
+        "body_composition": _compact_body_composition(),
+        "personal_records": _compact_personal_records(),
+        "race_predictions": _compact_race_predictions(),
+        "averages_by_interval": _compact_averages(),
+        "archive_totals": archive,
     }
 
 
 def _user_prompt(payload: dict[str, Any], days: int) -> str:
     payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    window = payload.get("data_window") if isinstance(payload, dict) else {}
+    label = window.get("label") if isinstance(window, dict) else None
+    period = label or (f"the last {days} days" if days else "the entire archive")
     return (
-        f"Evaluate my recovery and energy over the last {days} days using only this JSON payload.\n"
+        f"Evaluate my recovery and energy for {period} using only this JSON payload.\n"
+        "Reminder: daily_vitals is columnar — dates[i] corresponds to columns[*][i]; null means not recorded. "
+        "activities, notes and daily_vitals cover the data_window; body_composition, personal_records, "
+        "race_predictions, averages_by_interval and archive_totals are all-time context.\n"
         f"Payload:\n{payload_json}"
     )
 
@@ -491,7 +723,9 @@ def _normalize_evaluation(parsed: dict[str, Any] | None, raw_text: str) -> dict[
 def evaluate_vitals(days: int = 7) -> dict[str, Any]:
     """Evaluate the last ``days`` of vitals with the configured LLM and persist it."""
     settings = get_settings()
-    days = max(1, min(int(days), 90))
+    requested_days = int(days or 0)
+    # 0 (or the All sentinel) means the entire archive; otherwise a trailing window.
+    days = 0 if requested_days <= 0 or requested_days >= 3650 else max(1, min(requested_days, 3650))
     provider = (settings.llm_provider or "opencode-go").strip().lower()
 
     payload = build_health_payload(days)

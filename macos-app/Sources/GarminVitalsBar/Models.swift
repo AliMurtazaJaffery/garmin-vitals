@@ -280,6 +280,65 @@ enum ActivityCategory {
     }
 }
 
+// MARK: - Contextual AI analysis
+
+struct DataWindowInfo: Codable, Equatable, Sendable {
+    let startDate: String?
+    let endDate: String?
+    let daysRecorded: Int?
+    let requestedDays: Int?
+    let label: String?
+    let matchedFromMessage: Bool?
+}
+
+struct InsightAnalysisRequest: Encodable, Sendable {
+    let scope: String
+    let focus: String
+    let days: Int
+    let activityId: String?
+}
+
+struct InsightAnalysisResponse: Codable, Sendable {
+    let scope: String?
+    let focus: String?
+    let title: String?
+    let dataWindow: DataWindowInfo?
+    let analysis: ActivityAnalysisContent?
+    let provider: String?
+    let model: String?
+}
+
+/// One "Analyze with AI" request: scope = trend | averages | current | history | activity.
+struct AnalysisTarget: Identifiable, Equatable {
+    let id = UUID()
+    let scope: String
+    let focus: String
+    let days: Int
+    let activityId: String?
+    let title: String
+    let subtitle: String?
+
+    init(
+        scope: String,
+        focus: String,
+        days: Int,
+        activityId: String? = nil,
+        title: String,
+        subtitle: String? = nil
+    ) {
+        self.scope = scope
+        self.focus = focus
+        self.days = days
+        self.activityId = activityId
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    var cacheKey: String {
+        "\(scope)|\(focus)|\(days)|\(activityId ?? "")"
+    }
+}
+
 struct Evaluation: Codable, Identifiable, Sendable {
     let id: Int?
     let createdAt: String?
@@ -467,6 +526,7 @@ struct ChatStreamEvent: Codable, Sendable {
     let usage: ChatCompletionUsage?
     let message: String?
     let status: Int?
+    let window: DataWindowInfo?
 }
 
 enum ChatRole: String, Sendable {
@@ -479,12 +539,20 @@ struct ChatMessage: Identifiable, Equatable, Sendable {
     let role: ChatRole
     var text: String
     let createdAt: Date
+    var dataWindow: DataWindowInfo?
 
-    init(id: UUID = UUID(), role: ChatRole, text: String, createdAt: Date = Date()) {
+    init(
+        id: UUID = UUID(),
+        role: ChatRole,
+        text: String,
+        createdAt: Date = Date(),
+        dataWindow: DataWindowInfo? = nil
+    ) {
         self.id = id
         self.role = role
         self.text = text
         self.createdAt = createdAt
+        self.dataWindow = dataWindow
     }
 }
 

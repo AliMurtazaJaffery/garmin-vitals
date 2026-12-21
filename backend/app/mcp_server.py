@@ -22,7 +22,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from . import activity_analysis, db, evaluator, garmin_sync
+from . import activity_analysis, db, evaluator, garmin_sync, insight_analysis
 from .config import get_settings, reload_settings
 
 mcp = MCPServer(
@@ -34,7 +34,7 @@ mcp = MCPServer(
         "then get_history / get_insights / get_averages / get_activities / get_notes / get_latest_evaluation / list_evaluations for detail. "
         "The local archive keeps all available Garmin history (daily summaries, sleep stages, HRV, training load, etc.); "
         "get_history(days=3650) returns the entire archive. "
-        "Actions available: add_note, sync_data (full=true backfills all history), analyze_activities (category_key='all' or e.g. 'running'), run_evaluation. "
+        "Actions available: add_note, sync_data (full=true backfills all history), analyze_activities (category_key='all' or e.g. 'running'), analyze_insight (scope=trend|averages|current|history|activity), run_evaluation. "
         "This is recovery/energy information only — never diagnose medical conditions; "
         "for persistent concerning symptoms, suggest consulting a qualified clinician."
     ),
@@ -244,6 +244,27 @@ def analyze_activities(category_key: str = "all") -> dict[str, Any]:
         result = activity_analysis.analyze_activities(category_key)
         return {"ok": True, **result}
     except activity_analysis.ActivityAnalysisError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@mcp.tool()
+def analyze_insight(
+    scope: str = "trend",
+    focus: str = "sleep_stages",
+    days: int = 30,
+    activity_id: str | None = None,
+) -> dict[str, Any]:
+    """Run a contextual AI analysis on one chart/trend, averages interval, current section, archive history or single activity.
+
+    scope: trend (focus hrv_rhr|body_battery_stress|sleep_stages|steps|sleep_readiness|training_load|weight),
+    averages (days interval e.g. 7/14/30/0), current (focus recovery|sleep|activity|cardio),
+    history (all-time archive) or activity (requires activity_id). Uses OpenCode Go.
+    """
+    reload_settings()
+    try:
+        result = insight_analysis.analyze(scope, focus, days, activity_id=activity_id)
+        return {"ok": True, **result}
+    except insight_analysis.InsightAnalysisError as exc:
         return {"ok": False, "error": str(exc)}
 
 

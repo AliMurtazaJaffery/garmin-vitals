@@ -63,6 +63,7 @@ struct DashboardView: View {
     @State private var noteText = ""
     @State private var noteMood: Int?
     @State private var noteEnergy: Int?
+    @State private var insightTarget: AnalysisTarget?
 
     var body: some View {
         ZStack {
@@ -129,6 +130,10 @@ struct DashboardView: View {
         }
         .sheet(isPresented: $store.showOpenCodeGoSheet) {
             OpenCodeGoSheet()
+                .environmentObject(store)
+        }
+        .sheet(item: $insightTarget) { target in
+            AIAnalysisSheet(target: target)
                 .environmentObject(store)
         }
     }
@@ -232,10 +237,11 @@ struct DashboardView: View {
                     .font(.system(size: 9, weight: .bold))
                     .tracking(0.7)
                     .foregroundStyle(Color.gvMuted)
-                Text("The AI Recovery Brief and chat use the last \(store.aiRangeDays) days.")
+                Text("Briefs + chat use \(store.aiRangeText). Name a period in chat anytime (e.g. \"in September\", \"last 60 days\", \"all time\").")
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.gvMuted)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             RangeTabs(
@@ -620,7 +626,7 @@ struct DashboardView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Color.gvMuted)
                         Spacer(minLength: 6)
-                        Text("Last \(evaluation.rangeDays ?? store.aiRangeDays) days · \(Format.relative(from: evaluation.createdAt))")
+                        Text("\(AppStore.rangeDisplay(evaluation.rangeDays ?? store.aiRangeDays)) · \(Format.relative(from: evaluation.createdAt))")
                             .font(.system(size: 10.5))
                             .foregroundStyle(Color.gvMuted)
                     }
@@ -676,7 +682,7 @@ struct DashboardView: View {
                         Text("No AI brief yet")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Color.gvText)
-                        Text("Hit Evaluate to analyze your last \(store.aiRangeDays) days with your AI model.")
+                        Text("Hit Evaluate to analyze \(store.aiRangeText) with your AI model.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(Color.gvMuted)
                     }
@@ -751,6 +757,9 @@ struct DashboardView: View {
         let rangeCaption: String = trendRangeDays >= AppStore.allRangeDays
             ? "\(history.count) days"
             : "last \(AppStore.rangeLabel(trendRangeDays))"
+        let trendSubtitle = trendRangeDays >= AppStore.allRangeDays
+            ? "Trends · all history (\(history.count) days)"
+            : "Trends · last \(AppStore.rangeLabel(trendRangeDays))"
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
@@ -785,14 +794,20 @@ struct DashboardView: View {
                         ChartCard(
                             title: "HRV & Resting HR",
                             subtitle: "HRV last-night avg (ms) vs resting HR (bpm)",
-                            infoKey: "hrv"
+                            infoKey: "hrv",
+                            onAnalyze: {
+                                insightTarget = AnalysisTarget(scope: "trend", focus: "hrv_rhr", days: trendRangeDays, title: "HRV & Resting HR", subtitle: trendSubtitle)
+                            }
                         ) {
                             HRVChart(history: history)
                         }
                         ChartCard(
                             title: "Body Battery & Stress",
                             subtitle: "Daily high / low and average stress (0–100)",
-                            infoKey: "body_battery"
+                            infoKey: "body_battery",
+                            onAnalyze: {
+                                insightTarget = AnalysisTarget(scope: "trend", focus: "body_battery_stress", days: trendRangeDays, title: "Body Battery & Stress", subtitle: trendSubtitle)
+                            }
                         ) {
                             BatteryStressChart(history: history)
                         }
@@ -800,7 +815,10 @@ struct DashboardView: View {
                     ChartCard(
                         title: "Sleep Stages",
                         subtitle: "Nightly sleep stacked by Deep, Light, REM and Awake (hours) — hover a bar for total sleep",
-                        infoKey: "sleep_stages"
+                        infoKey: "sleep_stages",
+                        onAnalyze: {
+                            insightTarget = AnalysisTarget(scope: "trend", focus: "sleep_stages", days: trendRangeDays, title: "Sleep Stages", subtitle: trendSubtitle)
+                        }
                     ) {
                         SleepChart(history: history)
                     }
@@ -808,14 +826,20 @@ struct DashboardView: View {
                         ChartCard(
                             title: "Steps",
                             subtitle: "Daily step total across the selected interval",
-                            infoKey: "steps"
+                            infoKey: "steps",
+                            onAnalyze: {
+                                insightTarget = AnalysisTarget(scope: "trend", focus: "steps", days: trendRangeDays, title: "Steps", subtitle: trendSubtitle)
+                            }
                         ) {
                             StepsChart(history: history)
                         }
                         ChartCard(
                             title: "Sleep Score & Readiness",
                             subtitle: "Sleep score vs training readiness (0–100)",
-                            infoKey: "sleep_score"
+                            infoKey: "sleep_score",
+                            onAnalyze: {
+                                insightTarget = AnalysisTarget(scope: "trend", focus: "sleep_readiness", days: trendRangeDays, title: "Sleep Score & Readiness", subtitle: trendSubtitle)
+                            }
                         ) {
                             SleepReadinessChart(history: history)
                         }
@@ -824,14 +848,20 @@ struct DashboardView: View {
                         ChartCard(
                             title: "Training Load",
                             subtitle: "Acute vs chronic training load from Garmin Training Status",
-                            infoKey: "acute_load"
+                            infoKey: "acute_load",
+                            onAnalyze: {
+                                insightTarget = AnalysisTarget(scope: "trend", focus: "training_load", days: trendRangeDays, title: "Training Load", subtitle: trendSubtitle)
+                            }
                         ) {
                             TrainingLoadChart(history: history)
                         }
                         ChartCard(
                             title: "Weight",
                             subtitle: "Measured weigh-ins synced from Garmin Connect (kg)",
-                            infoKey: "weight"
+                            infoKey: "weight",
+                            onAnalyze: {
+                                insightTarget = AnalysisTarget(scope: "trend", focus: "weight", days: trendRangeDays, title: "Weight", subtitle: trendSubtitle)
+                            }
                         ) {
                             WeightChart(weighIns: weighIns)
                         }
@@ -1092,12 +1122,20 @@ private struct ChartCard<Content: View>: View {
     let title: String
     let subtitle: String
     let infoKey: String?
+    let onAnalyze: (() -> Void)?
     let content: Content
 
-    init(title: String, subtitle: String, infoKey: String? = nil, @ViewBuilder content: () -> Content) {
+    init(
+        title: String,
+        subtitle: String,
+        infoKey: String? = nil,
+        onAnalyze: (() -> Void)? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
         self.title = title
         self.subtitle = subtitle
         self.infoKey = infoKey
+        self.onAnalyze = onAnalyze
         self.content = content()
     }
 
@@ -1112,6 +1150,23 @@ private struct ChartCard<Content: View>: View {
                         MetricInfoButton(key: infoKey, size: 10)
                     }
                     Spacer(minLength: 0)
+                    if let onAnalyze {
+                        Button(action: onAnalyze) {
+                            HStack(spacing: 3) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text("Analyze")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(Color.gvGreen)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.gvGreen.opacity(0.12)))
+                            .overlay(Capsule().stroke(Color.gvGreen.opacity(0.3), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Analyze this chart with AI")
+                    }
                 }
                 Text(subtitle)
                     .font(.system(size: 10.5))
@@ -1492,6 +1547,7 @@ private struct SleepChart: View {
 
 struct ActivityRow: View {
     let activity: ActivityRecord
+    var onAnalyze: (() -> Void)? = nil
 
     private var style: (icon: String, label: String, tint: Color) {
         let type = (activity.activityType ?? "").lowercased()
@@ -1544,6 +1600,19 @@ struct ActivityRow: View {
             metric("Max HR", activity.maxHr.map { "\($0) bpm" } ?? "—")
             metric("Kcal", activity.calories.map { "\($0)" } ?? "—")
             metric("Elev", activity.elevationGainM.map { String(format: "↑ %.0f m", $0) } ?? "—")
+            if let onAnalyze {
+                Button(action: onAnalyze) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.gvGreen)
+                        .frame(width: 25, height: 25)
+                        .background(Color.gvGreen.opacity(0.12), in: Circle())
+                        .overlay(Circle().stroke(Color.gvGreen.opacity(0.3), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help("Analyze this activity with AI")
+                .accessibilityLabel("Analyze \(activity.name ?? "activity") with AI")
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)

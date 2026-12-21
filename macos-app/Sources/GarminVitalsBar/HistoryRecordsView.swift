@@ -6,6 +6,7 @@ import SwiftUI
 
 struct HistoryArchiveView: View {
     @EnvironmentObject private var store: AppStore
+    @State private var insightTarget: AnalysisTarget?
 
     private var sectionHeaderTrailing: String {
         guard let archive = store.insights?.archive else { return "" }
@@ -16,10 +17,33 @@ struct HistoryArchiveView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("History & Records")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(Color.gvText)
+                Button {
+                    insightTarget = AnalysisTarget(
+                        scope: "history",
+                        focus: "all",
+                        days: 0,
+                        title: "History & Records",
+                        subtitle: "All-time archive, personal records, race predictions & weight"
+                    )
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Analyze Archive")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.gvGreen)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.gvGreen.opacity(0.12)))
+                    .overlay(Capsule().stroke(Color.gvGreen.opacity(0.3), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help("Analyze your all-time archive with AI")
                 Spacer()
                 if !sectionHeaderTrailing.isEmpty {
                     Text(sectionHeaderTrailing)
@@ -38,6 +62,10 @@ struct HistoryArchiveView: View {
                     .padding(.vertical, 26)
                     .gvCard()
             }
+        }
+        .sheet(item: $insightTarget) { target in
+            AIAnalysisSheet(target: target)
+                .environmentObject(store)
         }
     }
 

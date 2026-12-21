@@ -544,7 +544,7 @@ struct MenuBarView: View {
                 .foregroundStyle(Color.gvInk)
                 .controlSize(.mini)
             } else {
-                Text("Tap Evaluate to turn your last \(store.aiRangeDays) days into a readiness label and quick recommendations.")
+                Text("Tap Evaluate to turn \(store.aiRangeText) into a readiness label and quick recommendations.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.gvMuted)
                     .fixedSize(horizontal: false, vertical: true)

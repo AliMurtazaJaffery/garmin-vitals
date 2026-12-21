@@ -8,6 +8,7 @@ import SwiftUI
 struct AveragesView: View {
     @EnvironmentObject private var store: AppStore
     @State private var selectedDays: Int = 7
+    @State private var insightTarget: AnalysisTarget?
 
     private var intervals: [IntervalAverages] { store.averages?.intervals ?? [] }
 
@@ -58,6 +59,10 @@ struct AveragesView: View {
                         .stroke(Color.gvBorder, lineWidth: 1)
                 )
             }
+        }
+        .sheet(item: $insightTarget) { target in
+            AIAnalysisSheet(target: target)
+                .environmentObject(store)
         }
     }
 
@@ -123,6 +128,29 @@ struct AveragesView: View {
                 Text(coverageText(interval))
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.gvMuted)
+                Button {
+                    insightTarget = AnalysisTarget(
+                        scope: "averages",
+                        focus: "sleep",
+                        days: interval.days,
+                        title: "Sleep & Recovery Averages",
+                        subtitle: "\(interval.label) · \(dateRangeText(interval))"
+                    )
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Analyze")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.gvGreen)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.gvGreen.opacity(0.12)))
+                    .overlay(Capsule().stroke(Color.gvGreen.opacity(0.3), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help("Analyze these \(interval.label) averages with AI")
             }
 
             // Hero averages

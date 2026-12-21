@@ -20,6 +20,7 @@ import re
 import secrets
 import threading
 import time
+from datetime import date, timedelta
 from typing import Any, Iterator
 
 import httpx
@@ -51,14 +52,14 @@ _FALLBACK_MODELS: list[dict[str, Any]] = [
 
 CHAT_SYSTEM_PROMPT = """You are Garmin Vitals, a grounded recovery and energy assistant inside the user's private Garmin health dashboard.
 
-You receive a JSON snapshot of the user's own wearable data for a recent period (daily vitals, recent activities, notes and optionally their latest AI recovery brief), followed by the conversation. Follow these rules strictly:
+You receive a JSON snapshot of the user's own local archive for {window} (ending {today}) — daily vitals, every activity and note in that window, all-time body composition, personal records, race predictions, interval averages and archive totals, plus optionally their latest AI recovery brief — followed by the conversation. Follow these rules strictly:
 - Use ONLY the facts in the health data snapshot and the conversation. Never invent numbers, dates, activities, notes, or trends.
 - Ground your answer in the user's actual numbers and dates. Cite specific values (for example HRV, resting HR, sleep score/hours, Body Battery, stress, steps, training readiness, activities) when relevant.
-- If the snapshot does not contain what the user asks about, say so briefly and suggest what to do (Sync more data, widen the range, or add a note).
-- Be concise, warm, and practical: focus on training, focus/work and recovery choices. Default to under 180 words unless the user asks for more detail.
+- The daily_vitals section is columnar: dates is the ordered list of days and every array in columns aligns with dates by index. null means that metric was not recorded that day; never treat missing as zero. stats gives count/average/min/max/first/last per column. activities lists every session in the window; body_composition, personal_records, race_predictions, averages_by_interval and archive_totals are all-time context — use them when relevant.
+- If the snapshot does not contain what the user asks about (for example a period outside data_window), say what window is included and suggest naming a period explicitly (for example "in September 2026", "last 60 days", "all time") or changing the AI context tabs.
+- Be concise, warm, and practical: focus on training, focus/work and recovery choices. Default to under 180 words unless the user asks for more detail. For whole-archive questions give a structured but compact answer.
 - Write plain text with short paragraphs or simple "- " bullet lines. Do not use markdown tables, headings, or code blocks.
-- You are NOT a medical professional. Never diagnose or treat conditions or claim to detect illness. If the user reports persistent or concerning symptoms, suggest resting and consulting a qualified clinician.
-- The snapshot covers the last {days} days ending {today}. Data can be missing for a day (especially early in a Garmin HRV/readiness baseline); do not treat missing values as zero."""
+- You are NOT a medical professional. Never diagnose or treat conditions or claim to detect illness. If the user reports persistent or concerning symptoms, suggest resting and consulting a qualified clinician."""
 
 
 class ChatError(RuntimeError):
@@ -431,8 +432,162 @@ def _clean_history(messages: Any) -> list[dict[str, str]]:
     return cleaned
 
 
-def build_snapshot(days: int) -> dict[str, Any]:
-    payload = evaluator.build_health_payload(days)
+_MONTH_NUMBERS: dict[str, int] = {
+    "january": 1, "jan": 1,
+    "february": 2, "feb": 2,
+    "march": 3, "mar": 3,
+    "april": 4, "apr": 4,
+    "may": 5,
+    "june": 6, "jun": 6,
+    "july": 7, "jul": 7,
+    "august": 8, "aug": 8,
+    "september": 9, "sep": 9, "sept": 9,
+    "october": 10, "oct": 10,
+    "november": 11, "nov": 11,
+    "december": 12, "dec": 12,
+}
+
+_MONTH_PATTERN = r"(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)"
+
+
+def _month_end(year: int, month: int) -> date:
+    if month == 12:
+        return date(year, 12, 31)
+    return date(year, month + 1, 1) - timedelta(days=1)
+
+
+def resolve_natural_language_range(text: str | None, today: date | None = None) -> dict[str, Any] | None:
+    """Detect a date/period mentioned in a chat message.
+
+    Returns ``{"start_date", "end_date", "label", "all_time"}`` when the message
+    names a period (e.g. "last 60 days", "in September", "between 2026-09-01
+    and 2026-09-15", "all time"), otherwise ``None`` so the AI context window
+    tabs remain in control.
+    """
+    if not text:
+        return None
+    low = " ".join(str(text).lower().split())
+    today = today or date.today()
+
+    def result(start: date | None, end: date | None, label: str, *, all_time: bool = False) -> dict[str, Any]:
+        return {
+            "start_date": start.isoformat() if start else None,
+            "end_date": end.isoformat() if end else (None if all_time else today.isoformat()),
+            "label": label,
+            "all_time": all_time,
+        }
+
+    # 1. Explicit "all data" phrasing
+    if re.search(
+        r"\b(all[- ]time|entire history|full history|whole history|entire archive|whole archive|"
+        r"all (?:my |the )?data|everything|since the beginning|from the beginning|all records|all history)\b",
+        low,
+    ):
+        return result(None, None, "entire archive", all_time=True)
+
+    # 2. ISO date range / since / single ISO date
+    m = re.search(
+        r"\b(20\d{2}-\d{2}-\d{2})\b\s*(?:to|through|until|and|[–—-])\s*(20\d{2}-\d{2}-\d{2})\b",
+        low,
+    )
+    if m:
+        try:
+            start = date.fromisoformat(m.group(1))
+            end = date.fromisoformat(m.group(2))
+            if start <= end:
+                return result(start, end, f"{start.isoformat()} to {end.isoformat()}")
+        except ValueError:
+            pass
+    m = re.search(r"\b(?:since|after|from)\s+(20\d{2}-\d{2}-\d{2})\b", low)
+    if m:
+        try:
+            start = date.fromisoformat(m.group(1))
+            return result(start, today, f"{start.isoformat()} to today")
+        except ValueError:
+            pass
+    m = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", low)
+    if m:
+        try:
+            day = date.fromisoformat(m.group(1))
+            return result(day, day, day.isoformat())
+        except ValueError:
+            pass
+
+    # 3. Month name, optionally with year: "in September", "September 2026", "during Oct"
+    m = re.search(r"(?:\b(?:in|for|during|of|from)\s+|\b)" + _MONTH_PATTERN + r"(?:\s+(20\d{2}))?\b", low)
+    if m:
+        month_word = m.group(1)
+        explicit_phrase = re.search(
+            r"\b(?:in|for|during|of|from)\s+" + month_word + r"\b|\b" + month_word + r"\s+20\d{2}\b",
+            low,
+        )
+        # "may" is also a normal verb; only treat it as May with an explicit period cue.
+        if month_word != "may" or explicit_phrase:
+            month = _MONTH_NUMBERS[month_word]
+            year_text = m.group(2)
+            year = int(year_text) if year_text else (today.year if month <= today.month else today.year - 1)
+            try:
+                start = date(year, month, 1)
+                end = _month_end(year, month)
+                return result(start, end, start.strftime("%B %Y"))
+            except ValueError:
+                pass
+
+    # 4. "last/past N days|weeks|months|years"
+    m = re.search(r"\b(?:last|past|previous)\s+(\d{1,3})\s*(day|week|month|year)s?\b", low)
+    if m:
+        count = max(1, int(m.group(1)))
+        unit = m.group(2)
+        if unit == "day":
+            start = today - timedelta(days=count - 1)
+        elif unit == "week":
+            start = today - timedelta(days=count * 7 - 1)
+        elif unit == "month":
+            start = today - timedelta(days=count * 30 - 1)
+        else:
+            try:
+                start = today.replace(year=max(1, today.year - count))
+            except ValueError:  # Feb 29
+                start = today.replace(year=max(1, today.year - count), day=28)
+            start = start + timedelta(days=1)
+        return result(start, today, f"last {count} {unit}{'s' if count != 1 else ''}")
+
+    # 5. "last 7d" / "30-day" shorthand
+    m = re.search(r"\b(?:last|past)\s+(\d{1,4})\s*d(?:ays?)?\b", low)
+    if m:
+        count = max(1, int(m.group(1)))
+        return result(today - timedelta(days=count - 1), today, f"last {count} days")
+
+    # 6. Named relative periods
+    if re.search(r"\byesterday\b", low):
+        day = today - timedelta(days=1)
+        return result(day, day, "yesterday")
+    if re.search(r"\btoday\b", low):
+        return result(today, today, "today")
+    if re.search(r"\bthis week\b", low):
+        start = today - timedelta(days=today.weekday())
+        return result(start, today, "this week")
+    if re.search(r"\blast week\b", low):
+        start = today - timedelta(days=today.weekday() + 7)
+        end = start + timedelta(days=6)
+        return result(start, end, "last week")
+    if re.search(r"\bthis month\b", low):
+        return result(today.replace(day=1), today, today.strftime("%B %Y"))
+    if re.search(r"\b(?:last|past) month\b", low):
+        return result(today - timedelta(days=29), today, "last 30 days")
+    if re.search(r"\bthis year\b", low):
+        return result(date(today.year, 1, 1), today, str(today.year))
+    if re.search(r"\blast year\b", low):
+        return result(date(today.year - 1, 1, 1), date(today.year - 1, 12, 31), str(today.year - 1))
+    return None
+
+
+def build_snapshot(
+    days: int,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict[str, Any]:
+    payload = evaluator.build_health_payload(days, start_date=start_date, end_date=end_date)
     latest = db.get_latest_evaluation()
     if latest:
         payload["latest_evaluation"] = {
@@ -455,16 +610,46 @@ def prepare_chat(
     *,
     stream: bool = False,
 ) -> dict[str, Any]:
-    """Validate config/input and build the upstream request. Raises ChatError."""
+    """Validate config/input and build the upstream request. Raises ChatError.
+
+    The data window defaults to the AI context tabs (``days``; 0 or >= 3650
+    means the entire local archive). If the latest user message names a period
+    (e.g. "last 60 days", "in September 2026", "all time"), that period
+    overrides the default for this turn.
+    """
     cfg = effective_config()
     if not cfg["api_key"]:
         raise ChatError("Connect OpenCode Go to start chatting.", 400)
-    snapshot_days = max(1, min(int(days or 14), 90))
+    requested_days = int(days or 0)
+    snapshot_days = 0 if requested_days <= 0 or requested_days >= 3650 else max(1, min(requested_days, 3650))
     history = _clean_history(messages)
     session = _normalize_session_id(session_id)
-    snapshot = build_snapshot(snapshot_days)
+    latest_user_text = next((m["content"] for m in reversed(history) if m.get("role") == "user"), "")
+    natural = resolve_natural_language_range(latest_user_text)
+    if natural is not None:
+        if natural.get("all_time"):
+            snapshot = build_snapshot(0)
+        else:
+            snapshot = build_snapshot(
+                snapshot_days,
+                start_date=natural.get("start_date"),
+                end_date=natural.get("end_date"),
+            )
+        window = dict(snapshot.get("data_window") or {})
+        window["label"] = natural.get("label") or window.get("label")
+        window["matched_from_message"] = True
+        snapshot["data_window"] = window
+        window_description = natural.get("label") or window.get("label") or "the requested period"
+    else:
+        snapshot = build_snapshot(snapshot_days)
+        window = dict(snapshot.get("data_window") or {})
+        window["matched_from_message"] = False
+        snapshot["data_window"] = window
+        window_description = window.get("label") or (
+            "the entire archive" if snapshot_days == 0 else f"the last {snapshot_days} days"
+        )
     snapshot_json = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
-    system_prompt = CHAT_SYSTEM_PROMPT.format(days=snapshot_days, today=db.today_str())
+    system_prompt = CHAT_SYSTEM_PROMPT.format(window=window_description, today=db.today_str())
     system_content = f"{system_prompt}\n\nHealth data snapshot (JSON):\n{snapshot_json}"
     payload: dict[str, Any] = {
         "model": cfg["model"],
@@ -480,6 +665,7 @@ def prepare_chat(
         "session_id": session,
         "payload": payload,
         "days": snapshot_days,
+        "window": window,
     }
 
 
@@ -604,6 +790,7 @@ def complete_chat(messages: Any, days: int = 14, session_id: str | None = None) 
         "provider": PROVIDER,
         "session_id": prepared["session_id"],
         "usage": _normalize_completion_usage(data.get("usage")),
+        "window": prepared.get("window"),
     }
 
 
@@ -743,5 +930,6 @@ def stream_prepared(prepared: dict[str, Any]) -> Iterator[str]:
             "provider": PROVIDER,
             "session_id": prepared["session_id"],
             "usage": usage,
+            "window": prepared.get("window"),
         }
     )

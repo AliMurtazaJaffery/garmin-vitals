@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import activity_analysis, chat, db, evaluator, garmin_auth, garmin_sync
+from . import activity_analysis, chat, db, evaluator, garmin_auth, garmin_sync, insight_analysis
 from .config import get_settings
 
 logger = logging.getLogger("garmin_vitals")
@@ -64,7 +64,7 @@ app.add_middleware(
 
 
 class EvaluateRequest(BaseModel):
-    days: int = Field(default=7, ge=1, le=90)
+    days: int = Field(default=7, ge=0, le=3650)
 
 
 class GarminLoginRequest(BaseModel):
@@ -89,12 +89,19 @@ class ChatMessageIn(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessageIn] = Field(min_length=1, max_length=40)
-    days: int = Field(default=14, ge=1, le=90)
+    days: int = Field(default=14, ge=0, le=3650)
     session_id: str | None = Field(default=None, max_length=128)
 
 
 class ActivityAnalysisRequest(BaseModel):
     category_key: str = Field(default="all", max_length=64)
+
+
+class InsightAnalysisRequest(BaseModel):
+    scope: str = Field(default="trend", max_length=32)
+    focus: str = Field(default="all", max_length=48)
+    days: int = Field(default=0, ge=0, le=3650)
+    activity_id: str | None = Field(default=None, max_length=64)
 
 
 class NoteCreate(BaseModel):
@@ -168,6 +175,20 @@ def analyze_activities(req: ActivityAnalysisRequest) -> dict:
     try:
         return activity_analysis.analyze_activities(req.category_key)
     except activity_analysis.ActivityAnalysisError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/analyze")
+def analyze_insight(req: InsightAnalysisRequest) -> dict:
+    """Contextual AI analysis for a chart, trend, averages card, current section, history or single activity."""
+    try:
+        return insight_analysis.analyze(
+            req.scope,
+            req.focus,
+            req.days,
+            activity_id=req.activity_id,
+        )
+    except insight_analysis.InsightAnalysisError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 

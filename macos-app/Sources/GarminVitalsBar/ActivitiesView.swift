@@ -9,6 +9,7 @@ import Charts
 struct ActivitiesView: View {
     @EnvironmentObject private var store: AppStore
     @State private var selectedKey: String = "all"
+    @State private var insightTarget: AnalysisTarget?
 
     // MARK: Models
 
@@ -214,6 +215,10 @@ struct ActivitiesView: View {
             if selectedKey != "all", !groups.contains(where: { $0.key == selectedKey }) {
                 selectedKey = "all"
             }
+        }
+        .sheet(item: $insightTarget) { target in
+            AIAnalysisSheet(target: target)
+                .environmentObject(store)
         }
     }
 
@@ -704,7 +709,16 @@ struct ActivitiesView: View {
             }
             VStack(spacing: 0) {
                 ForEach(Array(group.activities.enumerated()), id: \.element.id) { index, activity in
-                    ActivityRow(activity: activity)
+                    ActivityRow(activity: activity) {
+                        insightTarget = AnalysisTarget(
+                            scope: "activity",
+                            focus: "session",
+                            days: 0,
+                            activityId: activity.activityId,
+                            title: activity.name ?? "Activity",
+                            subtitle: "\(Format.shortDate(day: activity.date)) · \(ActivityCategory.label(for: ActivityCategory.key(for: activity.activityType))) · single session analysis"
+                        )
+                    }
                     if index < group.activities.count - 1 {
                         Divider()
                             .overlay(Color.gvBorder)
