@@ -34,6 +34,8 @@
     flame: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22c4 0 7-2.7 7-7 0-3-2-5.2-3.6-7C14 6.5 13 4.5 13 2c-3 2-4.5 5.5-3 9-1.2-.4-2.2-1.4-2.8-2.6C5.8 10 5 12.3 5 15c0 4.3 3 7 7 7Z"/></svg>',
     eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
     check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+    drop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5c3 4 5.5 7.3 5.5 10.5a5.5 5.5 0 0 1-11 0c0-3.2 2.5-6.5 5.5-10.5Z"/></svg>',
+    wind: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h15a3 3 0 1 1-3 3"/><path d="M3 16h7"/></svg>',
   };
 
   const ACTIVITY_META = {
@@ -142,6 +144,13 @@
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return String(iso);
     return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   }
 
   function relTime(iso) {
@@ -344,6 +353,7 @@
           <span><i class="stage-deep"></i>Deep ${esc(fmtHoursMins(deep))}</span>
           <span><i class="stage-rem"></i>REM ${esc(fmtHoursMins(rem))}</span>
           <span><i class="stage-light"></i>Light ${esc(fmtHoursMins(light))}</span>
+          <span><i class="stage-awake"></i>Awake ${esc(fmtHoursMins(awake))}</span>
         </div>
       </div>`;
     }
@@ -433,11 +443,23 @@
       bottomHtml: steps == null ? '' : meter(stepsPct, stepsTone === 'good' ? 'linear-gradient(90deg,#34d399,#22d3ee)' : 'linear-gradient(90deg,#fbbf24,#fb923c)'),
     }));
 
-    // 7. Training Readiness / VO2 Max (hidden only if both are null) ------------
+    // 7. Training Readiness / VO2 Max (hidden only if neither is available) ------
     const readiness = toNum(v.training_readiness);
     const vo2 = toNum(v.vo2_max);
-    if (readiness != null || vo2 != null) {
+    // Garmin only reports VO2 Max on days with an outdoor run etc.; fall back to
+    // the most recent reading in the selected range so it doesn't vanish.
+    let latestVo2 = vo2 == null ? null : { value: vo2, date: null };
+    if (!latestVo2) {
+      for (let i = (history?.length ?? 0) - 1; i >= 0; i -= 1) {
+        const prior = toNum(history[i].vo2_max);
+        if (prior != null) { latestVo2 = { value: prior, date: history[i].date }; break; }
+      }
+    }
+    if (readiness != null || latestVo2) {
       const trTone = readiness == null ? 'info' : readiness >= 70 ? 'good' : readiness >= 50 ? 'warn' : 'bad';
+      const vo2Label = latestVo2
+        ? `VO2 Max <strong>${esc(fmtNum(latestVo2.value, 1))}</strong> mL/kg/min${latestVo2.date ? ` · ${esc(fmtDateShort(latestVo2.date))}` : ''}`
+        : 'VO2 Max not reported yet';
       if (readiness != null) {
         cards.push(kpiCard({
           label: 'Training Readiness',
@@ -445,7 +467,7 @@
           tone: trTone,
           main: fmtNum(readiness),
           unit: '/ 100',
-          subHtml: vo2 != null ? `VO2 Max <strong>${esc(fmtNum(vo2, 1))}</strong> mL/kg/min` : 'VO2 Max not reported today',
+          subHtml: vo2Label,
           bottomHtml: meter(readiness, trTone === 'good' ? 'linear-gradient(90deg,#34d399,#22d3ee)' : trTone === 'warn' ? 'linear-gradient(90deg,#fbbf24,#fb923c)' : 'linear-gradient(90deg,#fb7185,#f43f5e)'),
         }));
       } else {
@@ -453,9 +475,9 @@
           label: 'VO2 Max',
           icon: ICONS.gauge,
           tone: 'info',
-          main: fmtNum(vo2, 1),
+          main: fmtNum(latestVo2.value, 1),
           unit: 'mL/kg/min',
-          subHtml: 'Training readiness not reported today',
+          subHtml: latestVo2.date ? `Latest reading · ${esc(fmtDateShort(latestVo2.date))}` : 'Today\'s reading',
         }));
       }
     }
@@ -472,6 +494,27 @@
       unit: active == null ? '' : 'active kcal',
       subHtml: total == null ? 'Total unavailable' : `Total ${esc(fmtNum(total))} kcal`,
       bottomHtml: calRatio == null ? '' : meter(calRatio, 'linear-gradient(90deg,#fb923c,#fbbf24)'),
+    }));
+
+    // 9. Blood Oxygen (SpO2) & Respiration ---------------------------------------
+    const spo2 = toNum(v.spo2_avg);
+    const spo2Tone = spo2 == null ? 'neutral' : spo2 >= 95 ? 'good' : spo2 >= 90 ? 'warn' : 'bad';
+    cards.push(kpiCard({
+      label: 'SpO₂',
+      icon: ICONS.drop,
+      tone: spo2Tone,
+      main: spo2 == null ? null : fmtNum(spo2, 1),
+      unit: spo2 == null ? '' : '%',
+      subHtml: spo2 == null ? 'Not recorded — enable Pulse Ox on watch' : 'Average blood oxygen',
+    }));
+    const respiration = toNum(v.respiration_avg);
+    cards.push(kpiCard({
+      label: 'Respiration',
+      icon: ICONS.wind,
+      tone: 'info',
+      main: respiration == null ? null : fmtNum(respiration, 1),
+      unit: respiration == null ? '' : 'br/min',
+      subHtml: respiration == null ? 'Not recorded' : 'Average waking respiration',
     }));
 
     return cards;
@@ -874,6 +917,69 @@
     return { label: type ? titleCase(String(type).replace(/_/g, ' ')) : 'Activity', icon: '❤️', cls: 'other', key: 'other' };
   }
 
+  function renderDetailTable() {
+    const body = $('#detail-body');
+    const table = $('#detail-table');
+    const empty = $('#detail-empty');
+    const count = $('#detail-count');
+    if (!body || !table || !empty) return;
+
+    const rows = [...(Array.isArray(state.history) ? state.history : [])].reverse();
+    if (count) count.textContent = rows.length ? `${rows.length} days · newest first` : '';
+    if (!rows.length) {
+      body.innerHTML = '';
+      table.classList.add('hidden');
+      empty.classList.remove('hidden');
+      return;
+    }
+    empty.classList.add('hidden');
+    table.classList.remove('hidden');
+
+    const unit = (value, digits, suffix) => {
+      const n = toNum(value);
+      if (n == null) return '—';
+      return `${fmtNum(n, digits)} ${suffix}`;
+    };
+    const signed = (value, sign) => {
+      const n = toNum(value);
+      return n == null ? '—' : `${sign}${fmtNum(n)}`;
+    };
+
+    body.innerHTML = rows.map((r) => {
+      const cells = [
+        esc(fmtDateShort(r.date)),
+        fmtNum(r.resting_hr),
+        fmtNum(r.min_hr),
+        fmtNum(r.max_hr),
+        esc((r.hrv_status || '—').toString().toUpperCase()),
+        fmtNum(r.hrv_last_night_avg, 1),
+        fmtNum(r.hrv_weekly_avg, 1),
+        r.body_battery_current == null ? '—' : `${fmtNum(r.body_battery_current)}/100`,
+        fmtNum(r.body_battery_high),
+        fmtNum(r.body_battery_low),
+        signed(r.body_battery_charged, '+'),
+        signed(r.body_battery_drained, '−'),
+        fmtNum(r.stress_avg),
+        fmtNum(r.stress_max),
+        fmtNum(r.sleep_score),
+        esc(fmtHoursMins(r.sleep_duration_sec)),
+        esc(fmtHoursMins(r.sleep_deep_sec)),
+        esc(fmtHoursMins(r.sleep_light_sec)),
+        esc(fmtHoursMins(r.sleep_rem_sec)),
+        esc(fmtHoursMins(r.sleep_awake_sec)),
+        fmtNum(r.steps),
+        r.distance_m == null ? '—' : `${(Number(r.distance_m) / 1000).toFixed(2)} km`,
+        fmtNum(r.calories_active),
+        fmtNum(r.calories_total),
+        unit(r.spo2_avg, 1, '%'),
+        unit(r.respiration_avg, 1, 'br/min'),
+        unit(r.vo2_max, 1, 'mL/kg/min'),
+        r.training_readiness == null ? '—' : `${fmtNum(r.training_readiness)}/100`,
+      ];
+      return `<tr>${cells.map((value, index) => `<td${index === 0 ? '' : ' class="num"'}><span class="cell">${value}</span></td>`).join('')}</tr>`;
+    }).join('');
+  }
+
   function renderActivities() {
     const body = $('#activities-body');
     const empty = $('#activities-empty');
@@ -901,8 +1007,13 @@
         ? '—'
         : `${esc(paceVal)}<span class="pace-note">/km</span>`;
       const hr = act.avg_hr == null ? '—' : `${Math.round(Number(act.avg_hr))} bpm`;
+      const maxHr = act.max_hr == null ? '—' : `${Math.round(Number(act.max_hr))} bpm`;
+      const kcal = act.calories == null ? '—' : `${fmtNum(act.calories)} kcal`;
+      const elev = act.elevation_gain_m == null ? '—' : `↑ ${Math.round(Number(act.elevation_gain_m))} m`;
+      const time = fmtTime(act.start_time);
+      const when = `${fmtDateShort(act.date)}${time ? `, ${time}` : ''}`;
       return `<tr>
-        <td data-label="Date" class="num date-col"><span class="cell">${esc(fmtDateShort(act.date))}</span></td>
+        <td data-label="Date" class="num date-col"><span class="cell">${esc(when)}</span></td>
         <td data-label="Activity"><span class="cell activity-cell">
           <span class="type-chip type-${meta.cls}"><span class="chip-icon" aria-hidden="true">${meta.icon}</span>${esc(meta.label)}</span>
           <span class="activity-name">${esc(act.name || 'Activity')}</span>
@@ -911,6 +1022,9 @@
         <td data-label="Duration" class="num"><span class="cell">${esc(fmtDuration(act.duration_sec))}</span></td>
         <td data-label="Pace" class="num"><span class="cell">${paceHtml}</span></td>
         <td data-label="Avg HR" class="num"><span class="cell">${esc(hr)}</span></td>
+        <td data-label="Max HR" class="num"><span class="cell">${esc(maxHr)}</span></td>
+        <td data-label="Calories" class="num"><span class="cell">${esc(kcal)}</span></td>
+        <td data-label="Elevation" class="num"><span class="cell">${esc(elev)}</span></td>
       </tr>`;
     }).join('');
   }
@@ -1035,6 +1149,7 @@
     renderKpis();
     renderEvaluation();
     renderCharts();
+    renderDetailTable();
     renderActivities();
     renderNotes();
     updateButtons();

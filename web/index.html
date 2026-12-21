@@ -132,6 +132,54 @@
         </div>
       </section>
 
+      <!-- Daily Vitals Detail (every stored Garmin field) -->
+      <section class="section" aria-labelledby="detail-heading">
+        <div class="section-head">
+          <h2 id="detail-heading">Daily Vitals Detail</h2>
+          <span id="detail-count" class="muted small"></span>
+        </div>
+        <div class="card table-card">
+          <div id="detail-empty" class="empty hidden">No daily vitals yet — hit Sync to pull your Garmin data.</div>
+          <div class="table-scroll">
+            <table id="detail-table" class="detail-table">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col" class="num" title="Resting heart rate (bpm)">Rest HR</th>
+                  <th scope="col" class="num" title="Minimum heart rate (bpm)">Min HR</th>
+                  <th scope="col" class="num" title="Maximum heart rate (bpm)">Max HR</th>
+                  <th scope="col">HRV status</th>
+                  <th scope="col" class="num" title="HRV last night average (ms)">HRV last</th>
+                  <th scope="col" class="num" title="HRV 7-day average (ms)">HRV weekly</th>
+                  <th scope="col" class="num" title="Body Battery current (/100)">BB now</th>
+                  <th scope="col" class="num" title="Body Battery high">BB high</th>
+                  <th scope="col" class="num" title="Body Battery low">BB low</th>
+                  <th scope="col" class="num" title="Body Battery charged">BB +</th>
+                  <th scope="col" class="num" title="Body Battery drained">BB −</th>
+                  <th scope="col" class="num" title="Average stress level">Stress avg</th>
+                  <th scope="col" class="num" title="Maximum stress level">Stress max</th>
+                  <th scope="col" class="num" title="Sleep score (/100)">Sleep score</th>
+                  <th scope="col" class="num" title="Total sleep duration">Sleep</th>
+                  <th scope="col" class="num" title="Deep sleep duration">Deep</th>
+                  <th scope="col" class="num" title="Light sleep duration">Light</th>
+                  <th scope="col" class="num" title="REM sleep duration">REM</th>
+                  <th scope="col" class="num" title="Awake time during sleep">Awake</th>
+                  <th scope="col" class="num" title="Daily steps">Steps</th>
+                  <th scope="col" class="num" title="Distance covered">Distance</th>
+                  <th scope="col" class="num" title="Active calories (kcal)">Active kcal</th>
+                  <th scope="col" class="num" title="Total calories (kcal)">Total kcal</th>
+                  <th scope="col" class="num" title="Average blood oxygen (%)">SpO₂</th>
+                  <th scope="col" class="num" title="Average waking respiration (breaths/min)">Respiration</th>
+                  <th scope="col" class="num" title="VO₂ max (mL/kg/min)">VO₂ max</th>
+                  <th scope="col" class="num" title="Training readiness (/100)">Readiness</th>
+                </tr>
+              </thead>
+              <tbody id="detail-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- Recent Activities -->
       <section class="section" aria-labelledby="activities-heading">
         <div class="section-head">
@@ -150,6 +198,9 @@
                   <th scope="col" class="num">Duration</th>
                   <th scope="col" class="num">Pace</th>
                   <th scope="col" class="num">Avg HR</th>
+                  <th scope="col" class="num">Max HR</th>
+                  <th scope="col" class="num">Calories</th>
+                  <th scope="col" class="num">Elevation</th>
                 </tr>
               </thead>
               <tbody id="activities-body"></tbody>

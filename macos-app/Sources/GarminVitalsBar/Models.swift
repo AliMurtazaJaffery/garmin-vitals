@@ -361,6 +361,13 @@ enum Format {
         return dateTime(date)
     }
 
+    static func timeOfDay(fromISO string: String?) -> String? {
+        guard let date = parseISO(string) else { return nil }
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("jmm")
+        return formatter.string(from: date)
+    }
+
     static func relative(from iso: String?) -> String {
         guard let date = parseISO(iso) else { return "—" }
         let diff = Date().timeIntervalSince(date)

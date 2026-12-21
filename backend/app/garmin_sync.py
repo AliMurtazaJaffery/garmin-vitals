@@ -229,6 +229,47 @@ def _parse_readiness(readiness_data: Any, day_str: str) -> int | None:
     return _to_int(score)
 
 
+def _parse_max_metrics(data: Any) -> float | None:
+    """Extract VO2 max from Garmin ``get_max_metrics`` output (prefers precise value)."""
+    entries = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        for section in ("generic", "cycling"):
+            block = entry.get(section)
+            if not isinstance(block, dict):
+                continue
+            for field in ("vo2MaxPreciseValue", "vo2MaxValue"):
+                value = _to_float(block.get(field))
+                if value is not None and value > 0:
+                    return round(value, 1)
+    return None
+
+
+def _parse_spo2(data: Any) -> float | None:
+    """Extract average SpO2 from Garmin ``get_spo2_data`` output."""
+    if not isinstance(data, dict):
+        return None
+    for key in ("averageSpO2", "avgSleepSpO2"):
+        value = _to_float(data.get(key))
+        if value is not None and 50 <= value <= 100:
+            return round(value, 1)
+    readings = data.get("spO2SingleValues")
+    values: list[float] = []
+    if isinstance(readings, list):
+        for item in readings:
+            if isinstance(item, dict):
+                raw = _first(item, "spo2", "spO2", "value", "spo2Value")
+            else:
+                raw = item
+            value = _to_float(raw)
+            if value is not None and 50 <= value <= 100:
+                values.append(value)
+    if values:
+        return round(sum(values) / len(values), 1)
+    return None
+
+
 def _parse_stats(stats: Any) -> dict[str, Any]:
     if not isinstance(stats, dict):
         return {}
@@ -252,9 +293,11 @@ def _map_activity(act: Any, synced_at: str) -> dict[str, Any] | None:
     if not isinstance(act, dict):
         return None
     activity_id = _first(act, "activityId", "activityID", "id")
-    start = _first(act, "startTimeGMT", "startTimeLocal", "startTime")
+    # Prefer the watch's local start time (shown in the app); fall back to GMT.
+    start = _first(act, "startTimeLocal", "startTimeGMT", "startTime")
     if activity_id is None or not start:
         return None
+    start_time = str(start).strip().replace(" ", "T")
 
     raw_type = _first(act, "activityType")
     if isinstance(raw_type, dict):
@@ -277,8 +320,8 @@ def _map_activity(act: Any, synced_at: str) -> dict[str, Any] | None:
     name = _first(act, "activityName", "name")
     return {
         "activity_id": str(activity_id),
-        "start_time": str(start),
-        "date": str(start)[:10],
+        "start_time": start_time,
+        "date": start_time[:10],
         "name": str(name) if name else (str(activity_type).title() if activity_type else "Activity"),
         "activity_type": activity_type,
         "duration_sec": duration_sec,
@@ -346,6 +389,8 @@ def sync_garmin_data(days: int = 14) -> dict[str, Any]:
         battery_data = _safe_call(client.get_body_battery, day_str, day_str)
         stress_data = _safe_call(client.get_stress_data, day_str)
         readiness_data = _safe_call(client.get_training_readiness, day_str)
+        max_metrics_data = _safe_call(client.get_max_metrics, day_str)
+        spo2_data = _safe_call(client.get_spo2_data, day_str)
 
         record: dict[str, Any] = {"date": day_str, "synced_at": synced_at}
         record.update(_parse_stats(stats))
@@ -359,6 +404,12 @@ def sync_garmin_data(days: int = 14) -> dict[str, Any]:
         if record.get("stress_max") is None and isinstance(stats, dict):
             record["stress_max"] = _to_int(_first(stats, "maxStressLevel"))
         record["training_readiness"] = _parse_readiness(readiness_data, day_str)
+        vo2_value = _parse_max_metrics(max_metrics_data)
+        if vo2_value is not None:
+            record["vo2_max"] = vo2_value
+        spo2_value = _parse_spo2(spo2_data)
+        if spo2_value is not None:
+            record["spo2_avg"] = spo2_value
         record["raw_json"] = {
             "stats": stats,
             "sleep": sleep_data,
@@ -366,9 +417,21 @@ def sync_garmin_data(days: int = 14) -> dict[str, Any]:
             "body_battery": battery_data,
             "stress": stress_data,
             "training_readiness": readiness_data,
+            "max_metrics": max_metrics_data,
+            "spo2": spo2_data,
         }
 
-        metric_keys = ("resting_hr", "sleep_score", "hrv_last_night_avg", "body_battery_current", "stress_avg", "training_readiness", "steps")
+        metric_keys = (
+            "resting_hr",
+            "sleep_score",
+            "hrv_last_night_avg",
+            "body_battery_current",
+            "stress_avg",
+            "training_readiness",
+            "steps",
+            "vo2_max",
+            "spo2_avg",
+        )
         if any(record.get(k) is not None for k in metric_keys):
             db.upsert_daily_vital(record)
             synced_days += 1

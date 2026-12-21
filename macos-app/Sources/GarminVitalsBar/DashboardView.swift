@@ -48,6 +48,7 @@ struct DashboardView: View {
                         AskAIChatView()
                             .id("chat")
                         chartsSection
+                        DetailedVitalsView()
                         activitiesSection
                         notesSection
                     }
@@ -187,12 +188,62 @@ struct DashboardView: View {
 
     // MARK: KPI cards
 
+    /// Resting-HR change versus the closest reading at least 7 days earlier (or the
+    /// earliest available row when the range is shorter).
+    private func restingHrDelta(from history: [DailyVitals]) -> (diff: Int, days: Int, previous: Int)? {
+        guard history.count >= 2, let latest = history.last,
+              let latestDate = Format.parseDay(latest.date), let current = latest.restingHr else {
+            return nil
+        }
+        var previousRow: DailyVitals?
+        for row in history.dropLast().reversed() {
+            guard let day = Format.parseDay(row.date), row.restingHr != nil else { continue }
+            previousRow = row
+            let diffDays = Calendar.current.dateComponents([.day], from: day, to: latestDate).day ?? 0
+            if diffDays >= 7 { break }
+        }
+        guard let previousRow, let previous = previousRow.restingHr,
+              let previousDate = Format.parseDay(previousRow.date) else { return nil }
+        let days = max(1, Calendar.current.dateComponents([.day], from: previousDate, to: latestDate).day ?? 1)
+        return (current - previous, days, previous)
+    }
+
     private var kpiSection: some View {
         let v = store.today?.vitals
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
         let hrvDigits: Int = {
             guard let hrv = v?.hrvLastNightAvg else { return 0 }
             return abs(hrv.rounded() - hrv) > 0.05 ? 1 : 0
+        }()
+        let sleepCaption: String = {
+            guard let v, v.sleepDurationSec != nil else { return "No sleep data" }
+            let parts = [
+                Format.hoursMinutes(fromSeconds: v.sleepDurationSec),
+                "Deep \(Format.hoursMinutes(fromSeconds: v.sleepDeepSec))",
+                "Light \(Format.hoursMinutes(fromSeconds: v.sleepLightSec))",
+                "REM \(Format.hoursMinutes(fromSeconds: v.sleepRemSec))",
+                "Awake \(Format.hoursMinutes(fromSeconds: v.sleepAwakeSec))",
+            ]
+            return parts.joined(separator: " · ")
+        }()
+        let latestVo2: (value: Double, date: String?)? = {
+            if let today = v?.vo2Max { return (today, nil) }
+            if let row = store.history.reversed().first(where: { $0.vo2Max != nil }), let value = row.vo2Max {
+                return (value, row.date)
+            }
+            return nil
+        }()
+        let vo2Caption: String = {
+            guard let latestVo2 else { return "VO2 Max not recorded" }
+            let text = "VO2 Max \(Format.doubleText(latestVo2.value, digits: 1)) mL/kg/min"
+            if let date = latestVo2.date { return "\(text) · \(Format.shortDate(day: date))" }
+            return text
+        }()
+        let rhrCaption: String = {
+            let base = "Day range \(Format.intText(v?.minHr))–\(Format.intText(v?.maxHr)) bpm"
+            guard let delta = restingHrDelta(from: store.history) else { return base }
+            let trend = delta.diff == 0 ? "steady" : "\(delta.diff < 0 ? "↓" : "↑") \(abs(delta.diff)) bpm"
+            return "\(base) · \(trend) vs \(delta.days)d ago"
         }()
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -213,7 +264,7 @@ struct DashboardView: View {
                         icon: "moon.stars.fill",
                         value: Format.intText(v.sleepScore),
                         unit: v.sleepScore == nil ? nil : "/ 100",
-                        caption: "\(Format.hoursMinutes(fromSeconds: v.sleepDurationSec)) · Deep \(Format.hoursMinutes(fromSeconds: v.sleepDeepSec)) · REM \(Format.hoursMinutes(fromSeconds: v.sleepRemSec))",
+                        caption: sleepCaption,
                         tint: .gvIndigo,
                         progress: v.sleepScore.map { min(max(Double($0) / 100.0, 0), 1) }
                     )
@@ -231,7 +282,7 @@ struct DashboardView: View {
                         icon: "waveform.path.ecg",
                         value: Format.intText(v.restingHr),
                         unit: v.restingHr == nil ? nil : "bpm",
-                        caption: "Day range \(Format.intText(v.minHr))–\(Format.intText(v.maxHr)) bpm",
+                        caption: rhrCaption,
                         tint: .gvRose,
                         progress: nil
                     )
@@ -253,16 +304,28 @@ struct DashboardView: View {
                         tint: .gvSky,
                         progress: v.steps.map { min(max(Double($0) / 10000.0, 0), 1) }
                     )
-                    if v.trainingReadiness != nil || v.vo2Max != nil {
-                        DashboardKPI(
-                            title: "Training Readiness",
-                            icon: "speedometer",
-                            value: Format.intText(v.trainingReadiness),
-                            unit: v.trainingReadiness == nil ? nil : "/ 100",
-                            caption: "VO2 Max \(Format.doubleText(v.vo2Max, digits: 1)) mL/kg/min",
-                            tint: .gvGreen,
-                            progress: v.trainingReadiness.map { min(max(Double($0) / 100.0, 0), 1) }
-                        )
+                    if v.trainingReadiness != nil || latestVo2 != nil {
+                        if let readiness = v.trainingReadiness {
+                            DashboardKPI(
+                                title: "Training Readiness",
+                                icon: "speedometer",
+                                value: Format.intText(readiness),
+                                unit: "/ 100",
+                                caption: vo2Caption,
+                                tint: .gvGreen,
+                                progress: min(max(Double(readiness) / 100.0, 0), 1)
+                            )
+                        } else if let latestVo2 {
+                            DashboardKPI(
+                                title: "VO2 Max",
+                                icon: "speedometer",
+                                value: Format.doubleText(latestVo2.value, digits: 1),
+                                unit: "mL/kg/min",
+                                caption: latestVo2.date.map { "Latest reading · \(Format.shortDate(day: $0))" } ?? "Today's reading",
+                                tint: .gvGreen,
+                                progress: nil
+                            )
+                        }
                     }
                     DashboardKPI(
                         title: "Calories",
@@ -271,6 +334,24 @@ struct DashboardView: View {
                         unit: v.caloriesActive == nil ? nil : "active",
                         caption: "Total \(Format.intText(v.caloriesTotal)) kcal",
                         tint: .gvAmber,
+                        progress: nil
+                    )
+                    DashboardKPI(
+                        title: "SpO₂",
+                        icon: "drop.fill",
+                        value: v.spo2Avg == nil ? "—" : Format.doubleText(v.spo2Avg, digits: 1),
+                        unit: v.spo2Avg == nil ? nil : "%",
+                        caption: v.spo2Avg == nil ? "Not recorded — enable Pulse Ox on watch" : "Average blood oxygen",
+                        tint: .gvSky,
+                        progress: nil
+                    )
+                    DashboardKPI(
+                        title: "Respiration",
+                        icon: "wind",
+                        value: v.respirationAvg == nil ? "—" : Format.doubleText(v.respirationAvg, digits: 1),
+                        unit: v.respirationAvg == nil ? nil : "br/min",
+                        caption: v.respirationAvg == nil ? "Not recorded" : "Average waking respiration",
+                        tint: .gvSky,
                         progress: nil
                     )
                 }
@@ -729,7 +810,7 @@ private struct DashboardKPI: View {
             Text(caption)
                 .font(.system(size: 10.5))
                 .foregroundStyle(Color.gvMuted)
-                .lineLimit(2)
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 0)
@@ -1069,7 +1150,8 @@ private struct ActivityRow: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color.gvText)
                     .lineLimit(1)
-                Text("\(Format.shortDate(day: activity.date)) · \(style.label)")
+                let timeText = Format.timeOfDay(fromISO: activity.startTime).map { " · \($0)" } ?? ""
+                Text("\(Format.shortDate(day: activity.date))\(timeText) · \(style.label)")
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.gvMuted)
                     .lineLimit(1)
@@ -1082,6 +1164,9 @@ private struct ActivityRow: View {
             metric("Duration", Format.duration(activity.durationSec))
             metric("Pace", Format.pace(activity.avgPaceSecPerKm).map { "\($0) /km" } ?? "—")
             metric("Avg HR", activity.avgHr.map { "\($0) bpm" } ?? "—")
+            metric("Max HR", activity.maxHr.map { "\($0) bpm" } ?? "—")
+            metric("Kcal", activity.calories.map { "\($0)" } ?? "—")
+            metric("Elev", activity.elevationGainM.map { String(format: "↑ %.0f m", $0) } ?? "—")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
@@ -1099,6 +1184,6 @@ private struct ActivityRow: View {
                 .foregroundStyle(Color.gvText.opacity(0.92))
                 .lineLimit(1)
         }
-        .frame(minWidth: 58, alignment: .trailing)
+        .frame(minWidth: 52, alignment: .trailing)
     }
 }
