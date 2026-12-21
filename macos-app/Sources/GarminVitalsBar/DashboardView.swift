@@ -59,6 +59,7 @@ struct DashboardView: View {
     @EnvironmentObject private var store: AppStore
     @State private var showSettings = false
     @State private var selectedTab: DashboardTab = .today
+    @State private var trendRangeDays: Int = 30
     @State private var noteText = ""
     @State private var noteMood: Int?
     @State private var noteEnergy: Int?
@@ -208,14 +209,53 @@ struct DashboardView: View {
             HistoryArchiveView()
             DetailedVitalsView()
         case .activities:
-            activitiesSection
+            ActivitiesView()
         case .ai:
+            aiContextBar
             evaluationSection
             AskAIChatView()
                 .id("chat")
         case .notes:
             notesSection
         }
+    }
+
+    /// Local interval selector for the AI tab only — controls the context window
+    /// used by both the AI Recovery Brief and Ask Garmin Vitals chat.
+    private var aiContextBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "calendar")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.gvMuted)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("AI CONTEXT WINDOW")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.7)
+                    .foregroundStyle(Color.gvMuted)
+                Text("The AI Recovery Brief and chat use the last \(store.aiRangeDays) days.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            RangeTabs(
+                selection: Binding(
+                    get: { store.aiRangeDays },
+                    set: { newValue in store.setAIRange(newValue) }
+                ),
+                options: AppStore.allowedAIRanges
+            )
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.gvSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
     }
 
     // MARK: Header
@@ -238,27 +278,6 @@ struct DashboardView: View {
             }
 
             Spacer(minLength: 8)
-
-            HStack(spacing: 5) {
-                Image(systemName: "calendar")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.gvMuted)
-                Picker(
-                    "Range",
-                    selection: Binding(
-                        get: { store.rangeDays },
-                        set: { newValue in Task { await store.setRange(newValue) } }
-                    )
-                ) {
-                    ForEach(AppStore.allowedRanges, id: \.self) { days in
-                        Text(AppStore.rangeLabel(days)).tag(days)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 76)
-                .help("History range for KPI trends, charts, history panel and activity list")
-            }
 
             Button {
                 Task { await store.sync() }
@@ -705,13 +724,46 @@ struct DashboardView: View {
     // MARK: Charts
 
     private var chartsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            let trailing: String = store.rangeDays >= AppStore.allRangeDays
-                ? "All history · \(store.history.count) days"
-                : "Last \(store.rangeLabel)"
-            sectionHeader("Trends", trailing: trailing)
+        let history = AppStore.sliceHistory(store.history, days: trendRangeDays)
+        let weighIns: [BodyComposition] = {
+            let all = store.insights?.bodyComposition ?? []
+            guard trendRangeDays > 0, trendRangeDays < AppStore.allRangeDays,
+                  let latestText = store.history.last?.date,
+                  let latest = Format.parseDay(latestText),
+                  let cutoff = Calendar.current.date(byAdding: .day, value: -(trendRangeDays - 1), to: latest) else {
+                return all
+            }
+            return all.filter { row in
+                guard let day = Format.parseDay(row.calendarDate) else { return false }
+                return day >= cutoff
+            }
+        }()
+        let rangeCaption: String = trendRangeDays >= AppStore.allRangeDays
+            ? "\(history.count) days"
+            : "last \(AppStore.rangeLabel(trendRangeDays))"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                Text("Trends")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color.gvText)
+                if !history.isEmpty {
+                    Text(rangeCaption)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.gvMuted)
+                }
+                Spacer(minLength: 8)
+                RangeTabs(selection: $trendRangeDays, options: AppStore.allowedRanges)
+            }
             if store.history.isEmpty {
                 Text("No history yet — run a Sync to populate the trend charts.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 26)
+                    .gvCard()
+            } else if history.isEmpty {
+                Text("No data in this interval — pick another range tab.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.gvMuted)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -725,14 +777,14 @@ struct DashboardView: View {
                             subtitle: "HRV last-night avg (ms) vs resting HR (bpm)",
                             infoKey: "hrv"
                         ) {
-                            HRVChart(history: store.history)
+                            HRVChart(history: history)
                         }
                         ChartCard(
                             title: "Body Battery & Stress",
                             subtitle: "Daily high / low and average stress (0–100)",
                             infoKey: "body_battery"
                         ) {
-                            BatteryStressChart(history: store.history)
+                            BatteryStressChart(history: history)
                         }
                     }
                     ChartCard(
@@ -740,22 +792,22 @@ struct DashboardView: View {
                         subtitle: "Nightly sleep stacked by Deep, Light, REM and Awake (hours) — hover a bar for total sleep",
                         infoKey: "sleep_stages"
                     ) {
-                        SleepChart(history: store.history)
+                        SleepChart(history: history)
                     }
                     HStack(alignment: .top, spacing: 12) {
                         ChartCard(
                             title: "Steps",
-                            subtitle: "Daily step total across the selected range",
+                            subtitle: "Daily step total across the selected interval",
                             infoKey: "steps"
                         ) {
-                            StepsChart(history: store.history)
+                            StepsChart(history: history)
                         }
                         ChartCard(
                             title: "Sleep Score & Readiness",
                             subtitle: "Sleep score vs training readiness (0–100)",
                             infoKey: "sleep_score"
                         ) {
-                            SleepReadinessChart(history: store.history)
+                            SleepReadinessChart(history: history)
                         }
                     }
                     HStack(alignment: .top, spacing: 12) {
@@ -764,48 +816,18 @@ struct DashboardView: View {
                             subtitle: "Acute vs chronic training load from Garmin Training Status",
                             infoKey: "acute_load"
                         ) {
-                            TrainingLoadChart(history: store.history)
+                            TrainingLoadChart(history: history)
                         }
                         ChartCard(
                             title: "Weight",
                             subtitle: "Measured weigh-ins synced from Garmin Connect (kg)",
                             infoKey: "weight"
                         ) {
-                            WeightChart(weighIns: store.insights?.bodyComposition ?? [])
+                            WeightChart(weighIns: weighIns)
                         }
                     }
                 }
             }
-        }
-    }
-
-    // MARK: Activities
-
-    private var activitiesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader(
-                "Activities",
-                trailing: store.activities.isEmpty ? "" : "\(store.activities.count) recorded · full history"
-            )
-            VStack(spacing: 0) {
-                if store.activities.isEmpty {
-                    Text("No activities yet — run a Sync to pull them in.")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Color.gvMuted)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 26)
-                } else {
-                    ForEach(Array(store.activities.enumerated()), id: \.element.id) { index, activity in
-                        ActivityRow(activity: activity)
-                        if index < store.activities.count - 1 {
-                            Divider()
-                                .overlay(Color.gvBorder)
-                                .padding(.leading, 52)
-                        }
-                    }
-                }
-            }
-            .gvCard(padding: 6, cornerRadius: 16)
         }
     }
 
@@ -1458,7 +1480,7 @@ private struct SleepChart: View {
 
 // MARK: - Activity row
 
-private struct ActivityRow: View {
+struct ActivityRow: View {
     let activity: ActivityRecord
 
     private var style: (icon: String, label: String, tint: Color) {

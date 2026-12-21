@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import chat, db, evaluator, garmin_auth, garmin_sync
+from . import activity_analysis, chat, db, evaluator, garmin_auth, garmin_sync
 from .config import get_settings
 
 logger = logging.getLogger("garmin_vitals")
@@ -93,6 +93,10 @@ class ChatRequest(BaseModel):
     session_id: str | None = Field(default=None, max_length=128)
 
 
+class ActivityAnalysisRequest(BaseModel):
+    category_key: str = Field(default="all", max_length=64)
+
+
 class NoteCreate(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     mood: int | None = Field(default=None, ge=1, le=5)
@@ -156,6 +160,15 @@ def history(days: int = Query(default=14, ge=0, le=3650)) -> list[dict]:
 def activities(limit: int = Query(default=50, ge=1, le=2000)) -> list[dict]:
     """Recent activities ordered descending by start_time."""
     return db.get_recent_activities(limit)
+
+
+@app.post("/api/activities/analyze")
+def analyze_activities(req: ActivityAnalysisRequest) -> dict:
+    """AI analysis of the stored activities for one category (or all)."""
+    try:
+        return activity_analysis.analyze_activities(req.category_key)
+    except activity_analysis.ActivityAnalysisError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @app.get("/api/insights")

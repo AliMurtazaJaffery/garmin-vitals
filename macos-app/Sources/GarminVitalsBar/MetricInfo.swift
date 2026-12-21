@@ -233,6 +233,46 @@ enum MetricHelp {
             summary: "Recorded workouts and sports sessions (runs, swims, tennis, walks, etc.).",
             detail: "Each activity includes distance, duration, pace, average/max heart rate, calories and elevation when recorded."
         ),
+        "activity_analysis": MetricInfoItem(
+            title: "Activity Analysis",
+            summary: "Breakdown of your Garmin sessions by activity type, with totals, averages, trends and optional AI coaching insights.",
+            detail: "Pick a type tab (Running, Tennis, Padel, etc.) to filter the analysis; tap Analyze with AI to send that type's recent session summary to your OpenCode Go model. Informational only — not medical advice."
+        ),
+        "activity_sessions": MetricInfoItem(
+            title: "Sessions",
+            summary: "Number of recorded activities in the selected category.",
+            detail: "Each synced Garmin activity counts as one session."
+        ),
+        "activity_distance": MetricInfoItem(
+            title: "Distance",
+            summary: "Total GPS distance across the sessions (km).",
+            detail: "For court and strength sports this is movement tracked by the watch, not necessarily playing distance."
+        ),
+        "activity_duration": MetricInfoItem(
+            title: "Duration",
+            summary: "Total time recorded across the sessions; Average session is the mean per workout.",
+            detail: "Shown as hours and minutes; includes warm-up and rest periods recorded by the watch."
+        ),
+        "activity_calories": MetricInfoItem(
+            title: "Active calories",
+            summary: "Total calories burned during the sessions (kcal).",
+            detail: "Garmin's estimate of energy used by the activity, excluding resting metabolism."
+        ),
+        "activity_avg_hr": MetricInfoItem(
+            title: "Average heart rate",
+            summary: "Mean of the per-session average heart rates (bpm).",
+            detail: "A higher average usually means a harder aerobic session; compare across similar types and conditions."
+        ),
+        "activity_pace": MetricInfoItem(
+            title: "Average pace",
+            summary: "Weighted pace for distance-based sports (running/walking), in minutes per kilometre.",
+            detail: "Calculated as total moving time divided by total distance. Not shown for court sports, strength or swimming."
+        ),
+        "activity_elevation": MetricInfoItem(
+            title: "Elevation gain",
+            summary: "Total ascent recorded across the sessions (m).",
+            detail: "Based on the watch's barometric altimeter or GPS elevation."
+        ),
         // MARK: Breathing, oxygen, fitness
         "spo2": MetricInfoItem(
             title: "SpO₂ (blood oxygen)",

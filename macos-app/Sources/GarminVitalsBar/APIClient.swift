@@ -158,6 +158,17 @@ final class APIClient: @unchecked Sendable {
         try await request(path: "/api/averages", timeout: 20)
     }
 
+    /// AI analysis of stored activities for one type (or "all"). Uses the saved OpenCode Go key/model.
+    func analyzeActivities(categoryKey: String) async throws -> ActivityAnalysisResponse {
+        let body = try encoder.encode(ActivityAnalysisRequest(categoryKey: categoryKey))
+        return try await request(
+            path: "/api/activities/analyze",
+            method: "POST",
+            bodyData: body,
+            timeout: 180
+        )
+    }
+
     /// Refresh the last `days` days, or backfill the entire Garmin archive when `full` is true.
     func triggerSync(days: Int = 14, full: Bool = false) async throws -> SyncResponse {
         let query = full ? "full=true&days=30" : "days=\(days)"
@@ -323,16 +334,14 @@ final class APIClient: @unchecked Sendable {
 final class AppStore: ObservableObject {
     static let baseURLKey = "garminVitalsBaseURL"
     static let defaultBaseURL = APIClient.defaultBaseURLString
-    /// Preset history ranges. 3650 is the "All" sentinel (all local history).
+    /// Interval presets used by stock/crypto-style selectors (Trends / Averages).
+    /// 3650 is the "All" sentinel (all local history).
     static let allowedRanges = [7, 14, 30, 60, 90, 180, 365, 3650]
     static let allRangeDays = 3650
-    /// AI briefs and chat cap their context at the most recent 90 days.
-    static let aiMaxDays = 90
-
-    /// URL path value for `/api/history` (0 asks the backend for everything).
-    static func historyDays(for range: Int) -> Int {
-        range >= allRangeDays ? 0 : range
-    }
+    /// Local AI context-window presets (the AI section has its own selector).
+    static let allowedAIRanges = [7, 14, 30, 60, 90]
+    static let defaultAIRange = 14
+    static let quickSyncDays = 14
 
     static func rangeLabel(_ range: Int) -> String {
         switch range {
@@ -340,6 +349,22 @@ final class AppStore: ObservableObject {
         case 365: return "1Y"
         case 180: return "6M"
         default: return "\(range)D"
+        }
+    }
+
+    /// Rows from `history` (ascending) that fall in the trailing `days` window.
+    /// Windows are anchored to the latest recorded date, not the wall clock.
+    /// `days >= allRangeDays` returns the whole archive.
+    static func sliceHistory(_ history: [DailyVitals], days: Int) -> [DailyVitals] {
+        guard days > 0, days < allRangeDays else { return history }
+        guard let latestText = history.last?.date,
+              let latest = Format.parseDay(latestText),
+              let cutoff = Calendar.current.date(byAdding: .day, value: -(days - 1), to: latest) else {
+            return history
+        }
+        return history.filter { row in
+            guard let day = Format.parseDay(row.date) else { return false }
+            return day >= cutoff
         }
     }
 
@@ -352,10 +377,15 @@ final class AppStore: ObservableObject {
     @Published var notes: [Note] = []
     @Published var insights: InsightsResponse?
     @Published var averages: AveragesResponse?
+    /// Cached AI activity analyses keyed by category key ("all", "running", ...).
+    @Published var activityAnalyses: [String: ActivityAnalysisResponse] = [:]
+    @Published var activityAnalysisLoadingKey: String?
+    @Published var activityAnalysisErrors: [String: String] = [:]
 
     // UI state
-    @Published var rangeDays: Int = 3650
     @Published var isLoading = false
+    /// Context window for AI briefs/chat — owned by the AI tab's own selector.
+    @Published var aiRangeDays: Int = AppStore.defaultAIRange
     @Published var isSyncing = false
     @Published var isEvaluating = false
     @Published var isSavingNote = false
@@ -416,10 +446,11 @@ final class AppStore: ObservableObject {
 
     var garminAccountEmail: String? { garminStatus?.email }
 
-    /// Days used for AI briefs/chat (the loaded range, capped at 90 days).
-    var aiRangeDays: Int { min(rangeDays, Self.aiMaxDays) }
-
-    var rangeLabel: String { Self.rangeLabel(rangeDays) }
+    /// Update the AI context window from the AI tab's local interval tabs.
+    func setAIRange(_ days: Int) {
+        guard Self.allowedAIRanges.contains(days) else { return }
+        aiRangeDays = days
+    }
 
     var chatConfigured: Bool { chatStatus?.configured == true }
 
@@ -469,6 +500,9 @@ final class AppStore: ObservableObject {
         chatModelsError = nil
         insights = nil
         averages = nil
+        activityAnalyses = [:]
+        activityAnalysisLoadingKey = nil
+        activityAnalysisErrors = [:]
         clearChat()
         Task { await refreshAll() }
     }
@@ -498,11 +532,12 @@ final class AppStore: ObservableObject {
         defer { isLoading = false }
 
         let api = client
-        let range = rangeDays
         do {
             async let healthTask = api.fetchHealth()
             async let todayTask = api.fetchToday()
-            async let historyTask = api.fetchHistory(days: Self.historyDays(for: range))
+            // The local archive is small enough to load whole; each section
+            // slices it with its own local interval tabs (Trends, Averages, AI).
+            async let historyTask = api.fetchHistory(days: 0)
             async let activitiesTask = api.fetchActivities(limit: 500)
             async let notesTask = api.fetchNotes(days: 7)
             async let insightsTask = api.fetchInsights()
@@ -511,8 +546,6 @@ final class AppStore: ObservableObject {
             let (health, today, history, activities, notes, insights, averages) = try await (
                 healthTask, todayTask, historyTask, activitiesTask, notesTask, insightsTask, averagesTask
             )
-            // Ignore a response that arrived after the user switched ranges.
-            guard range == rangeDays else { return }
 
             self.health = health
             self.today = today
@@ -535,34 +568,20 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func setRange(_ days: Int) async {
-        guard Self.allowedRanges.contains(days), days != rangeDays else { return }
-        rangeDays = days
-        let api = client
-        do {
-            let history = try await api.fetchHistory(days: Self.historyDays(for: days))
-            guard days == rangeDays else { return }
-            self.history = history
-            self.errorMessage = self.health == nil ? self.errorMessage : nil
-            self.lastRefresh = Date()
-        } catch {
-            self.errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        }
-    }
-
     // MARK: Actions
 
-    /// Quick refresh of the recent window (capped at 90 days). Older history stays put.
+    /// Quick refresh of the recent window. Older local history stays untouched.
     func sync() async {
         guard !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
         do {
-            let days = min(max(rangeDays, 14), Self.aiMaxDays)
-            let result = try await client.triggerSync(days: days)
+            let result = try await client.triggerSync(days: Self.quickSyncDays)
             let activities = result.syncedActivities
             let extras = (result.syncedWeighIns ?? 0) > 0 ? " · \(result.syncedWeighIns ?? 0) weigh-ins" : ""
             statusMessage = "Synced \(result.syncedDays) days · \(activities) activities\(extras)"
+            activityAnalyses = [:]
+            activityAnalysisErrors = [:]
             await refreshAll()
         } catch is CancellationError {
             return
@@ -580,6 +599,40 @@ final class AppStore: ObservableObject {
         }
     }
 
+    func analyzeActivities(categoryKey: String) async {
+        guard activityAnalysisLoadingKey == nil else { return }
+        let key = categoryKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let safeKey = key.isEmpty ? "all" : key
+        if !chatStatusLoaded { await loadChatStatus() }
+        guard chatConfigured else {
+            activityAnalysisErrors[safeKey] = nil
+            chatError = "Connect OpenCode Go to analyze your activities."
+            showOpenCodeGoSheet = true
+            return
+        }
+        activityAnalysisLoadingKey = safeKey
+        activityAnalysisErrors[safeKey] = nil
+        defer { activityAnalysisLoadingKey = nil }
+        do {
+            let result = try await client.analyzeActivities(categoryKey: safeKey)
+            activityAnalyses[safeKey] = result
+            statusMessage = "Activity analysis ready · \(result.categoryLabel ?? safeKey)"
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            if case .server(let status, let message) = error,
+               [401, 402, 403, 429].contains(status)
+                || (status == 400 && message.lowercased().contains("opencode go")) {
+                chatError = message
+                showOpenCodeGoSheet = true
+            } else {
+                activityAnalysisErrors[safeKey] = error.friendlyMessage
+            }
+        } catch {
+            activityAnalysisErrors[safeKey] = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
     /// One-time / on-demand full-history backfill from Garmin Connect. Existing
     /// local rows are merged, never deleted.
     func backfillHistory() async {
@@ -593,6 +646,8 @@ final class AppStore: ObservableObject {
             let start = result.historyStart.map { " from \(Format.shortDate(day: $0))" } ?? ""
             let activities = result.totalActivities ?? result.syncedActivities
             statusMessage = "History backfilled · \(days) days\(start) · \(activities) activities"
+            activityAnalyses = [:]
+            activityAnalysisErrors = [:]
             await refreshAll()
         } catch is CancellationError {
             return

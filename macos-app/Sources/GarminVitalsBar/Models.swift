@@ -222,6 +222,64 @@ struct AveragesResponse: Codable, Sendable {
     let intervals: [IntervalAverages]
 }
 
+// MARK: - Activity analysis
+
+struct ActivityAnalysisRequest: Encodable, Sendable {
+    let categoryKey: String
+}
+
+struct ActivityAnalysisContent: Codable, Sendable {
+    let summary: String?
+    let observations: [String]?
+    let recommendations: [String]?
+}
+
+struct ActivityAnalysisResponse: Codable, Sendable {
+    let categoryKey: String?
+    let categoryLabel: String?
+    let sessionCount: Int?
+    let analysis: ActivityAnalysisContent?
+    let provider: String?
+    let model: String?
+}
+
+/// Canonical activity categories shared with the backend (`activity_analysis.py`).
+enum ActivityCategory {
+    static func key(for raw: String?) -> String {
+        let text = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.isEmpty { return "other" }
+        if text.contains("run") { return "running" }
+        if text.contains("tennis") { return "tennis" }
+        if text.contains("paddel") || text.contains("padel") { return "padel" }
+        if text.contains("strength") || text.contains("weight") || text.contains("train") { return "strength" }
+        if text.contains("swim") { return "swimming" }
+        if text.contains("walk") || text.contains("hik") { return "walking" }
+        if text.contains("cycl") || text.contains("bik") { return "cycling" }
+        if text.contains("row") { return "rowing" }
+        if text.contains("yoga") { return "yoga" }
+        let mapped = String(text.map { ch in (ch.isLetter || ch.isNumber) ? ch : "_" })
+        let cleaned = mapped.split(separator: "_").joined(separator: "_")
+        return cleaned.isEmpty ? "other" : cleaned
+    }
+
+    static func label(for key: String) -> String {
+        switch key {
+        case "all": return "All"
+        case "running": return "Running"
+        case "tennis": return "Tennis"
+        case "padel": return "Padel"
+        case "strength": return "Strength"
+        case "swimming": return "Swimming"
+        case "walking": return "Walking"
+        case "cycling": return "Cycling"
+        case "rowing": return "Rowing"
+        case "yoga": return "Yoga"
+        case "other": return "Other"
+        default: return key.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+}
+
 struct Evaluation: Codable, Identifiable, Sendable {
     let id: Int?
     let createdAt: String?

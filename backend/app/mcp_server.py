@@ -22,7 +22,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from . import db, evaluator, garmin_sync
+from . import activity_analysis, db, evaluator, garmin_sync
 from .config import get_settings, reload_settings
 
 mcp = MCPServer(
@@ -34,7 +34,7 @@ mcp = MCPServer(
         "then get_history / get_insights / get_averages / get_activities / get_notes / get_latest_evaluation / list_evaluations for detail. "
         "The local archive keeps all available Garmin history (daily summaries, sleep stages, HRV, training load, etc.); "
         "get_history(days=3650) returns the entire archive. "
-        "Actions available: add_note, sync_data (full=true backfills all history), run_evaluation. "
+        "Actions available: add_note, sync_data (full=true backfills all history), analyze_activities (category_key='all' or e.g. 'running'), run_evaluation. "
         "This is recovery/energy information only — never diagnose medical conditions; "
         "for persistent concerning symptoms, suggest consulting a qualified clinician."
     ),
@@ -228,6 +228,22 @@ def sync_data(days: int = 14, full: bool = False) -> dict[str, Any]:
         result = garmin_sync.sync_garmin_data(max(1, min(int(days), 3650)), full=bool(full))
         return {"ok": True, **result}
     except garmin_sync.GarminAuthError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@mcp.tool()
+def analyze_activities(category_key: str = "all") -> dict[str, Any]:
+    """Run a focused AI analysis on stored activities for one type (running, tennis, padel, strength, swimming, walking, ...) or "all".
+
+    Uses the saved OpenCode Go key/model. Returns {ok: true, category_key, category_label,
+    session_count, summary_stats, analysis: {summary, observations, recommendations}, provider, model}
+    or {ok: false, error}.
+    """
+    reload_settings()
+    try:
+        result = activity_analysis.analyze_activities(category_key)
+        return {"ok": True, **result}
+    except activity_analysis.ActivityAnalysisError as exc:
         return {"ok": False, "error": str(exc)}
 
 

@@ -64,34 +64,15 @@ struct AveragesView: View {
     // MARK: Interval tabs
 
     private var intervalTabs: some View {
-        HStack(spacing: 5) {
-            ForEach(intervals) { interval in
-                let active = selectedInterval?.days == interval.days
-                Button {
-                    guard selectedDays != interval.days else { return }
-                    selectedDays = interval.days
-                } label: {
-                    Text(interval.label)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(active ? Color.gvGreen : Color.gvMuted)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(active ? Color.gvGreen.opacity(0.14) : Color.white.opacity(0.04))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(active ? Color.gvGreen.opacity(0.45) : Color.gvBorder, lineWidth: 1)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Show \(interval.label) averages")
-                .accessibilityLabel("Show \(interval.label) averages")
-            }
-            Spacer(minLength: 0)
-        }
+        let labels = Dictionary(uniqueKeysWithValues: intervals.map { ($0.days, $0.label) })
+        return RangeTabs(
+            selection: Binding(
+                get: { selectedInterval?.days ?? selectedDays },
+                set: { selectedDays = $0 }
+            ),
+            options: intervals.map(\.days),
+            label: { labels[$0] ?? AppStore.rangeLabel($0) }
+        )
     }
 
     // MARK: Selected interval card content

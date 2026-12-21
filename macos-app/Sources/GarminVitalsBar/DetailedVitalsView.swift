@@ -53,7 +53,7 @@ struct DetailedVitalsView: View {
             if let row = selectedRow {
                 detailCard(for: row)
             } else {
-                Text("No daily vitals for this range yet — Sync to pull data.")
+                Text("No daily vitals yet — Sync to pull data.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.gvMuted)
                     .frame(maxWidth: .infinity, alignment: .center)
