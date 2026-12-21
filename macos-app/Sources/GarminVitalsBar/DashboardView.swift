@@ -289,17 +289,6 @@ struct DashboardView: View {
             .disabled(store.isSyncing)
 
             Button {
-                Task { await store.evaluate() }
-            } label: {
-                Label(store.isEvaluating ? "Evaluating…" : "Evaluate", systemImage: "sparkles")
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.gvGreen)
-            .foregroundStyle(Color.gvInk)
-            .disabled(store.isEvaluating)
-
-            Button {
                 store.promptGarminLogin(reason: nil)
             } label: {
                 Image(systemName: store.health?.hasGarminTokens == true ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
@@ -557,6 +546,27 @@ struct DashboardView: View {
                             .foregroundStyle(Color.gvMuted)
                     }
                 }
+                Button {
+                    Task { await store.evaluate() }
+                } label: {
+                    HStack(spacing: 5) {
+                        if store.isEvaluating {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        Text(store.isEvaluating ? "Evaluating…" : "Evaluate")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.gvGreen)
+                .foregroundStyle(Color.gvInk)
+                .controlSize(.small)
+                .disabled(store.isEvaluating)
+                .help("Generate or refresh the AI Recovery Brief for the last \(store.aiRangeDays) days")
             }
             if aiChecking {
                 HStack(spacing: 9) {
