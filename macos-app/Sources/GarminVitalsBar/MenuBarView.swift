@@ -626,10 +626,6 @@ struct MenuBarView: View {
                 NSApp.activate()
                 dismiss()
             }
-            actionButton(title: "Open Web UI", icon: "globe", tint: .gvSky) {
-                NSWorkspace.shared.open(store.webURL)
-                dismiss()
-            }
         }
     }
 

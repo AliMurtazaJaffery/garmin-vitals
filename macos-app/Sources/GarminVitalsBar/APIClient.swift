@@ -378,10 +378,6 @@ final class AppStore: ObservableObject {
         return URL(string: text) ?? URL(string: defaultBaseURL)!
     }
 
-    var webURL: URL {
-        URL(string: baseURLString) ?? URL(string: Self.defaultBaseURL)!
-    }
-
     /// True when no Garmin tokens are stored yet.
     var garminNeedsConnection: Bool {
         guard let health else { return false }

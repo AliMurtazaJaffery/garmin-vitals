@@ -1,6 +1,6 @@
 """Interactive Garmin Connect sign-in for the UI (two-step, MFA-capable).
 
-The Web UI / macOS app never needs a terminal: they POST credentials to
+The macOS app never needs a terminal: it POSTs credentials to
 ``/api/garmin/login``. If Garmin requires a verification code, the response is
 ``{"status": "mfa_required", "login_id": ...}`` and the app POSTs the code to
 ``/api/garmin/login/mfa``. On success tokens are written to

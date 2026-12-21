@@ -1,10 +1,9 @@
 # Garmin Vitals
 
-A local-first personal health dashboard and AI recovery evaluator for a Garmin watch + Mac + iPhone.
+A local-first personal health dashboard and AI recovery evaluator for Garmin watches + macOS.
 
 - **`backend/`** — Python + FastAPI + SQLite + `garminconnect` + AI evaluator (**OpenCode Go** by default; optional Ollama / Gemini / OpenAI / Anthropic).
-- **`web/`** — Dark-mode responsive dashboard (pure HTML + CSS + vanilla JS + Chart.js via CDN) served by FastAPI. Works on Mac and iPhone over local Wi-Fi / Tailscale.
-- **`macos-app/`** — Native SwiftUI menu bar app (`MenuBarExtra` popover + expanded dashboard `Window` with Swift Charts) talking to the same local API. Includes Garmin sign-in/reconnect sheets and an **Ask Garmin Vitals** chat panel powered by **OpenCode Go** (streaming answers grounded in your real data).
+- **`macos-app/`** — Native SwiftUI menu bar app (`MenuBarExtra` popover + expanded dashboard `Window` with Swift Charts) talking to the local API. Includes Garmin sign-in/reconnect sheets and an **Ask Garmin Vitals** chat panel powered by **OpenCode Go** (streaming answers grounded in your real data).
 
 Your health data stays in local SQLite. It goes to Garmin Connect only to fetch your watch data, and is sent to an LLM provider only when you run an evaluation or send a chat message. The app is informational only and is **not medical advice**.
 
@@ -22,7 +21,7 @@ garmin-vitals/
 │   ├── requirements.txt
 │   ├── app/
 │   │   ├── __init__.py
-│   │   ├── main.py          # FastAPI app, routes, static Web UI serving
+│   │   ├── main.py          # FastAPI JSON API & routes for the desktop app
 │   │   ├── config.py        # Settings from .env
 │   │   ├── db.py            # SQLite schema & CRUD helpers
 │   │   ├── garmin_sync.py   # garminconnect token cache + data sync
@@ -32,10 +31,6 @@ garmin-vitals/
 │   │   └── mcp_server.py    # MCP stdio server — exposes the data/tools to OpenCode
 │   └── scripts/
 │       └── garmin_login.py  # Optional CLI login (the app has a built-in sign-in sheet)
-├── web/
-│   ├── index.html           # Single-page dark-mode dashboard
-│   ├── styles.css           # Custom polish & responsive layout
-│   └── app.js               # Fetches API, renders KPI cards, charts, activities, AI brief
 └── macos-app/
     ├── Package.swift        # Swift Package Manager executable (macOS 14+)
     ├── scripts/
@@ -51,7 +46,8 @@ garmin-vitals/
             ├── MenuBarView.swift         # Compact popover with today's vitals & actions
             ├── GarminLoginView.swift     # In-app Garmin sign-in / MFA sheet + connect banner
             ├── ChatView.swift            # Ask Garmin Vitals chat panel + Connect OpenCode Go sheet
-            └── DashboardView.swift       # Expanded window with trends, activities, AI brief, chat
+            ├── DashboardView.swift       # Expanded window with trends, activities, AI brief, chat
+            └── DetailedVitalsView.swift  # Daily Vitals Detail — every stored field for any day
 ```
 
 At runtime the backend also creates (all git-ignored):
@@ -78,7 +74,7 @@ At runtime the backend also creates (all git-ignored):
 Garmin Vitals shows your real Garmin Connect data. Connect your Garmin account once (from the macOS app's sign-in sheet, or the optional CLI), then Sync. Both AI features — the **AI Recovery Brief** and the **Ask Garmin Vitals** chat — use **OpenCode Go** by default with a Console API key you paste in the app; no Ollama is required.
 
 ```bash
-# 1. Go to the project root (the folder containing backend/, web/, macos-app/)
+# 1. Go to the project root (the folder containing backend/ and macos-app/)
 cd garmin-vitals
 
 # 2. Create your local config (LLM_PROVIDER=opencode-go is the default)
@@ -89,30 +85,29 @@ python3 -m venv backend/.venv
 source backend/.venv/bin/activate
 pip install -r backend/requirements.txt
 
-# 4. Run the API + Web UI
+# 4. Run the local API
 cd backend
 uvicorn app.main:app --reload
 ```
 
-Open <http://127.0.0.1:8000/> in your browser.
+Keep the backend terminal running. In a second terminal, launch the macOS menu bar app (`cd macos-app && swift run`), or use the [permanent install](#permanent-install-menu-bar-app--auto-start-backend) to run both from login with no Terminal window.
 
 5. **Connect your Garmin account and sync.** The easiest way is the macOS menu bar app (below): click **Connect Garmin**, enter your Garmin email/password (and MFA code if asked), then click **Sync**. Or use the CLI login in [Connecting Garmin](#connecting-garmin), then `curl -X POST "http://127.0.0.1:8000/api/sync?days=14"`. Until you sync, the dashboard simply shows empty states ("No vitals yet").
 
 6. **Connect OpenCode Go for AI.** In the macOS dashboard, the **AI Recovery Brief** section shows an **Add OpenCode Go key** button when no key is connected (the chat panel has **Connect OpenCode Go** too). Create a personal key in [OpenCode Console](https://opencode.ai/console) → **API keys** (permission **Models only**), paste it in the sheet, pick a model, and press **Evaluate** or start chatting. See [Ask AI chat (OpenCode Go)](#ask-ai-chat-opencode-go).
 
-Once connected, the UI shows:
+Once connected, the macOS app shows:
 
 - **Top bar** — `LIVE` status pill, last-synced time, `7D | 14D | 30D` range selector, **Sync**, **Evaluate**
 - **Today KPI grid** — Body Battery, Sleep Score (+ Deep/Light/REM/Awake bar and durations), HRV (+ status badge + nightly/weekly values), Resting HR (+ 7-day delta), Stress (avg/max), Steps (+ distance), Training Readiness / VO₂ Max (falls back to the latest reading in range when today has none), Calories (active/total), SpO₂ and Respiration
 - **AI Recovery Brief** — readiness badge (`Push` / `Steady` / `Recover`), summary, Observations, Recommendations, provider/model + timestamp — written by your OpenCode Go model (when no key is connected, this section shows an **Add OpenCode Go key** button instead)
-- **Trends** — Chart.js line charts for HRV & Resting HR and Body Battery / Stress, plus stacked sleep-stage bars
-- **Daily Vitals Detail** — pick any day in the selected range to see every stored Garmin field in one panel: resting/min/max HR, HRV status + last-night/weekly averages, Body Battery current/high/low/charged/drained, stress avg/max, steps, distance, active/total calories, sleep score + duration/deep/light/REM/awake, SpO₂, respiration, VO₂ max and training readiness (missing fields show `—`). The Web UI has the same breakdown as a scrollable table (newest first).
+- **Ask Garmin Vitals chat** — open the dashboard's chat panel (or **Ask AI** in the menu bar popover) and ask questions about your data; answers stream in live using the same OpenCode Go key/model. See [Ask AI chat (OpenCode Go)](#ask-ai-chat-opencode-go).
+- **Trends** — native Swift Charts for HRV & Resting HR and Body Battery / Stress, plus stacked sleep-stage bars
+- **Daily Vitals Detail** — pick any day in the selected range to see every stored Garmin field in one panel: resting/min/max HR, HRV status + last-night/weekly averages, Body Battery current/high/low/charged/drained, stress avg/max, steps, distance, active/total calories, sleep score + duration/deep/light/REM/awake, SpO₂, respiration, VO₂ max and training readiness (missing fields show `—`).
 - **Recent Activities** — your synced Garmin runs, walks, rides and strength sessions with start time, distance, duration, pace, avg HR, max HR, calories and elevation
 - **Quick Note** — one-line input + mood/energy pills (1–5) posting to `POST /api/notes`
 
-The macOS menu bar app works against the same server (see below). The dashboard auto-refreshes every 60 seconds and on every button press.
-
-**Ask AI chat:** open the dashboard's **Ask Garmin Vitals** panel (or **Ask AI** in the menu bar popover) and start asking questions about your data — answers stream in live using the same OpenCode Go key/model. See [Ask AI chat (OpenCode Go)](#ask-ai-chat-opencode-go).
+The dashboard auto-refreshes every 5 minutes and whenever you press a button. The backend and app keep running in the background after the permanent install.
 
 Want it to live in the menu bar permanently and start at every login? Skip the manual Terminal steps next time and run `macos-app/scripts/install_services.sh` — see [Permanent install](#permanent-install-menu-bar-app--auto-start-backend).
 
@@ -128,7 +123,7 @@ swift run
 ```
 
 - A heart icon with a compact number (Body Battery, or resting HR) appears in the menu bar.
-- Click it to open the 340 pt popover: 2×2 KPI grid (Body Battery, Sleep Score, HRV, Stress) + Resting HR & Steps row, mini AI readiness strip, and buttons: **Sync**, **Evaluate**, **Open Dashboard**, **Open Web UI**, **Quit**.
+- Click it to open the 340 pt popover: 2×2 KPI grid (Body Battery, Sleep Score, HRV, Stress) + Resting HR & Steps row, mini AI readiness strip, and buttons: **Sync**, **Evaluate**, **Open Dashboard**, and **Quit** in the footer.
 - **Open Dashboard** opens the full window (min 760×540) with range picker (7D/14D/30D), KPI cards, the AI brief, a **Daily Vitals Detail** panel (day picker + every stored Garmin field), Swift Charts (HRV & Resting HR, Body Battery & Stress, stacked Sleep Stages), recent activities (time, distance, duration, pace, avg/max HR, calories, elevation) and a quick-note composer.
 - The gear icon opens a **Settings sheet** where you can change the backend URL (default `http://127.0.0.1:8000`). The URL is persisted in `UserDefaults`.
 - **Garmin account, entirely in the UI:** the footer's **Garmin / Connect Garmin** button (and the person icon in the dashboard) opens a sign-in sheet for your Garmin email + password, followed by a verification-code step when Garmin asks for MFA. If **Sync** fails because the token expired, the sheet opens automatically and retries the sync after you sign in. No Terminal or CLI login is ever required. When no token is saved, a "Garmin not connected" banner offers **Connect**.
@@ -214,7 +209,7 @@ tail -f ~/Library/Logs/GarminVitals/menubar.err.log
 ./scripts/uninstall_services.sh --remove-app --remove-logs
 ```
 
-Opening `http://127.0.0.1:8000/` in a browser or launching the app manually still works too — the backend is the same service.
+Launching the app manually (`open /Applications/GarminVitalsBar.app`) still works too — the backend is the same service.
 
 ---
 
@@ -462,7 +457,6 @@ All responses are JSON. The server binds to `127.0.0.1:8000` by default (`HOST`/
 
 | Method & Path | Purpose |
 | --- | --- |
-| `GET /` | Serves `web/index.html` (static assets at `/static/...`). |
 | `GET /api/health` | `{ status, last_sync, llm_provider, has_garmin_tokens }`. |
 | `GET /api/garmin/status` | `{ has_tokens, email, pending_login }` — non-secret account state for the sign-in sheet. |
 | `POST /api/garmin/login` | Body: `{ "email": "...", "password": "..." }`. Signs in to Garmin Connect from the UI. Returns `{ "status": "ok" }` (tokens saved) or `{ "status": "mfa_required", "login_id": "...", "message": "..." }`. Errors: 400 bad credentials/code, 429 rate-limited, 502 Garmin unreachable. |
@@ -482,7 +476,7 @@ All responses are JSON. The server binds to `127.0.0.1:8000` by default (`HOST`/
 | `POST /api/chat` | Grounded non-streaming chat completion over the last `days`. |
 | `POST /api/chat/stream` | Grounded streaming chat completion (SSE: delta / done / error). |
 
-The Web UI is also at `http://127.0.0.1:8000/` and interactive API docs at `http://127.0.0.1:8000/docs`.
+Interactive API docs (Swagger UI) are at `http://127.0.0.1:8000/docs`.
 
 ### curl examples
 
@@ -524,9 +518,9 @@ curl -X POST http://127.0.0.1:8000/api/chat/stream \
 
 ---
 
-## Connecting your iPhone 16 Pro Max (local Wi-Fi / Tailscale)
+## Optional: iPhone Action Button voice check-in
 
-The Web UI is responsive and designed to work in mobile Safari.
+The desktop app is the only UI, but the notes endpoint can still accept dictated check-ins from the iPhone Shortcuts app over local Wi-Fi/Tailscale.
 
 1. **Bind the backend to your LAN/Tailscale interface.** In `.env`:
 
@@ -534,7 +528,7 @@ The Web UI is responsive and designed to work in mobile Safari.
    HOST=0.0.0.0
    ```
 
-   Restart the backend. (`CORS_ORIGINS=*` is already the default so the API accepts requests from the phone on your local network.)
+   Restart the backend. (`CORS_ORIGINS=*` is already the default, though Shortcuts doesn't need CORS.)
 
 2. **Find your Mac's address:**
 
@@ -545,13 +539,9 @@ The Web UI is responsive and designed to work in mobile Safari.
 
    Make sure macOS Firewall allows incoming connections for Python if prompted.
 
-3. **Open the Web UI on the iPhone:** `http://<mac-ip>:8000/` (e.g. `http://192.168.1.42:8000/`). Optional: Share → **Add to Home Screen** for a full-screen app icon.
-
-4. **Action Button Shortcut → `POST /api/notes`.** In the Shortcuts app:
-
-   1. Create a new shortcut named e.g. **Vibe Check**.
-   2. Add **Dictate Text** (or **Ask for Input**) to capture what you want to say.
-   3. Add **Get Contents of URL**:
+3. **Create the Shortcut in the Shortcuts app.** Add a new shortcut named e.g. **Vibe Check**:
+   1. Add **Dictate Text** (or **Ask for Input**) to capture what you want to say.
+   2. Add **Get Contents of URL**:
       - URL: `http://<mac-ip>:8000/api/notes`
       - Method: `POST`
       - Headers: `Content-Type: application/json`
@@ -560,8 +550,8 @@ The Web UI is responsive and designed to work in mobile Safari.
         - `mood` (Number) → e.g. `4` (optional)
         - `energy` (Number) → e.g. `3` (optional)
         - `source` (Text) → `iphone`
-   4. Assign the shortcut to the **Action Button** (Settings → Action Button → Shortcut → choose your shortcut).
-   5. (Optional) Test from your Mac first:
+   3. Assign the shortcut to the **Action Button** (Settings → Action Button → Shortcut → choose your shortcut).
+   4. (Optional) Test from your Mac first:
 
       ```bash
       curl -X POST "http://<mac-ip>:8000/api/notes" \
@@ -569,7 +559,7 @@ The Web UI is responsive and designed to work in mobile Safari.
         -d '{"text": "Mid-day check-in from Shortcuts", "mood": 4, "energy": 3, "source": "iphone"}'
       ```
 
-   Notes appear in the Web UI's Quick Note list and in `GET /api/today`, and are included in the context for the next AI evaluation.
+4. Notes appear in `GET /api/today`, in the dashboard's notes area, and in the context for the next AI evaluation.
 
 > On macOS, local network prompts may ask you to allow incoming connections for your Python/uvicorn process the first time.
 
@@ -579,8 +569,8 @@ The Web UI is responsive and designed to work in mobile Safari.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `HOST` | `127.0.0.1` | Bind address. Use `0.0.0.0` to reach the Web UI from your iPhone over Wi-Fi/Tailscale. |
-| `PORT` | `8000` | API + Web UI port. |
+| `HOST` | `127.0.0.1` | Bind address. Keep `127.0.0.1` for the local desktop app; use `0.0.0.0` only if the optional iPhone Shortcut needs to reach `POST /api/notes` over Wi-Fi/Tailscale. |
+| `PORT` | `8000` | Local API port. |
 | `DB_PATH` | `./data/garmin_vitals.db` | SQLite database path, resolved relative to the repo root. |
 | `GARMIN_TOKEN_DIR` | `./.garmin_tokens` | Where the cached Garmin session tokens live. |
 | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | empty | Optional; used only by `scripts/garmin_login.py` if you don't want to type them at the prompt. The in-app sign-in never stores them. |
@@ -593,7 +583,7 @@ The Web UI is responsive and designed to work in mobile Safari.
 | `OPENCODE_GO_MODEL` | `deepseek-v4.1-flash` | Default OpenCode Go model for chat and AI briefs (overridden by the saved model in the app). |
 | `OPENCODE_GO_BASE_URL` | `https://opencode.ai/inference/go` | Advanced/testing override for the Go inference base URL. |
 | `CHAT_CONFIG_PATH` | `./data/chat_config.json` | Where the locally saved chat key/model live (advanced override). |
-| `CORS_ORIGINS` | `*` | Comma-separated allowed origins, or `*` for any (local SwiftUI / Web / LAN testing). |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins, or `*` for any (optional; only affects browser-based API clients — the macOS app doesn't use CORS). |
 
 Notes:
 
@@ -618,7 +608,7 @@ Dates are stored as `YYYY-MM-DD`; timestamps as UTC ISO-8601 (`2026-01-31T07:15:
 
 | Symptom | Fix |
 | --- | --- |
-| macOS app / Web UI says backend offline | Start the server: `cd backend && source .venv/bin/activate && uvicorn app.main:app --reload`. Confirm `curl http://127.0.0.1:8000/api/health`. In the macOS app, open the gear sheet and confirm the server URL. |
+| macOS app says backend offline | Start the server: `cd backend && source .venv/bin/activate && uvicorn app.main:app --reload`. Confirm `curl http://127.0.0.1:8000/api/health`. In the macOS app, open the gear sheet and confirm the server URL. |
 | `Address already in use` on port 8000 | Another process is using the port. Stop it (`lsof -i :8000`) or change `PORT` in `.env` and update the macOS app's Settings sheet. |
 | `swift build` fails with `external macro implementation type 'SwiftUIMacros.StateMacro' could not be found` | Command Line Tools only + newer SDK. Use `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk swift build` (or install full Xcode). See [Swift build note](#swift-build-note). |
 | AI Recovery Brief shows "Add OpenCode Go key" | No OpenCode Go key is connected. Click **Add OpenCode Go key**, paste a Console API key (`oc_sk_…`, Models only) with an active Go subscription, pick a model, then press **Evaluate**. |
@@ -636,16 +626,16 @@ Dates are stored as `YYYY-MM-DD`; timestamps as UTC ISO-8601 (`2026-01-31T07:15:
 | Forerunner 170: HRV Status or Training Readiness is empty | Normal for the first ~3 weeks of overnight wear while Garmin builds your HRV baseline. Keep wearing the watch overnight; everything else (sleep, Body Battery, stress, resting HR, steps, activities) syncs immediately. |
 | Live sync returns `synced_days: 0` | Token may be stale, or the watch hasn't uploaded. Click Sync again; if it returns 401, reconnect via the Garmin sheet (or `.venv/bin/python scripts/garmin_login.py`). Check backend logs — individual endpoints that your watch doesn't expose are skipped by design. Also confirm the watch synced to the Garmin Connect app/cloud first. |
 | "Garmin not connected" banner won't go away | Click **Connect** and finish sign-in; then Sync. Confirm the backend is reachable (`curl http://127.0.0.1:8000/api/health`) and restart the menu bar app if needed: `launchctl kickstart -k gui/$(id -u)/com.garminvitals.menubar`. |
-| Charts area is blank in the Web UI | Chart.js loads from jsDelivr CDN. Offline, the dashboard shows a fallback message; KPI cards, AI brief, activities and notes still work. The macOS app uses native Swift Charts and works fully offline. |
+| Charts area is blank | The macOS app uses native Swift Charts and works fully offline; if a chart is empty, confirm the selected range has synced data. |
 | Forerunner fields show "—" or a card is hidden | Normal when a metric is not reported for that day. Training Readiness and VO₂ Max share a card, and VO₂ Max falls back to the most recent reading in the selected range. Garmin only records VO₂ Max on days it calculates it (e.g. outdoor runs). **SpO₂** is fetched from Garmin's dedicated Pulse Ox endpoint and only appears if Pulse Ox is enabled on the watch; **respiration** comes from daily stats/sleep. |
 | Want a clean slate | Stop the backend, delete `data/garmin_vitals.db*` (the DB stays empty until you Sync), then start it again. Delete `.garmin_tokens/` to disconnect Garmin or force the app to ask for sign-in again. |
-| iPhone can't connect | Ensure `.env` has `HOST=0.0.0.0`, restart the server, use the Mac's LAN/Tailscale IP (not `127.0.0.1`), and allow Python through the macOS firewall. |
+| iPhone Shortcut can't connect | Ensure `.env` has `HOST=0.0.0.0`, restart the server, use the Mac's LAN/Tailscale IP (not `127.0.0.1`), and allow Python through the macOS firewall. |
 
 ---
 
 ## Privacy, safety & future extensions
 
-- **Local-first:** SQLite, the Web UI and the macOS app all run on your machine. Your Garmin data is sent to Garmin Connect only to fetch watch data, and to OpenCode Go (or another AI provider you configure) only when you run an evaluation or send a chat message; `ollama` stays fully local.
+- **Local-first:** SQLite, the local API and the macOS app all run on your Mac. Your Garmin data is sent to Garmin Connect only to fetch watch data, and to OpenCode Go (or another AI provider you configure) only when you run an evaluation or send a chat message; `ollama` stays fully local.
 - **Secrets:** `.env`, `data/chat_config.json`, `.garmin_tokens/`, databases and build artifacts are git-ignored. Never commit them. OpenCode Go keys are stored only locally (mode `600`) and shown only as a masked hint; Garmin passwords are never stored.
 
 ### Where credentials are stored
@@ -659,7 +649,7 @@ Dates are stored as `YYYY-MM-DD`; timestamps as UTC ISO-8601 (`2026-01-31T07:15:
 
 These are local files protected by your macOS user account's file permissions (not the macOS Keychain). Never commit `.env`, `data/`, or `.garmin_tokens/`.
 
-**How OpenCode Go is called:** the local backend makes HTTPS requests to `https://opencode.ai/inference/go` with `Authorization: Bearer <key>`, `Content-Type: application/json`, `User-Agent: GarminVitals/1.0` and a `x-opencode-session: ses_…` header: `GET /v1/usage` (validate key + usage meters), `GET /v1/models` (model list, public), and `POST /openai/v1/chat/completions` (streaming for chat, non-streaming for the AI Recovery Brief). Keys never reach the browser or leave your Mac except in those Authorization headers to OpenCode Go.
+**How OpenCode Go is called:** the local backend makes HTTPS requests to `https://opencode.ai/inference/go` with `Authorization: Bearer <key>`, `Content-Type: application/json`, `User-Agent: GarminVitals/1.0` and a `x-opencode-session: ses_…` header: `GET /v1/usage` (validate key + usage meters), `GET /v1/models` (model list, public), and `POST /openai/v1/chat/completions` (streaming for chat, non-streaming for the AI Recovery Brief). Keys never reach the macOS app UI or leave your Mac except in those Authorization headers to OpenCode Go.
 - **Not medical advice:** the AI brief is a recovery/energy reflection, not a diagnosis. The system prompt explicitly forbids medical diagnosis.
 
 Hooks kept clean for future phases:
@@ -673,7 +663,7 @@ Hooks kept clean for future phases:
 
 ## Development notes
 
-- Always run the API from `backend/` (`cd backend && uvicorn app.main:app --reload`); the Web UI is served from `web/` via an absolute path, so the directory you start uvicorn from doesn't affect static files, but the documented commands assume `backend/`.
+- Always run the API from `backend/` (`cd backend && uvicorn app.main:app --reload`) or via the installed LaunchAgent; relative paths in `.env` still resolve against the repo root, but the documented commands assume `backend/`.
 - Quick endpoint smoke test while the server runs:
 
   ```bash
@@ -682,5 +672,5 @@ Hooks kept clean for future phases:
   done
   curl -s -X POST "http://127.0.0.1:8000/api/sync?days=14"; echo
   curl -s -X POST http://127.0.0.1:8000/api/evaluate -H "Content-Type: application/json" -d '{"days": 7}'; echo
-  curl -s -X POST http://127.0.0.1:8000/api/notes -H "Content-Type: application/json" -d '{"text": "Smoke test note", "mood": 4, "energy": 3, "source": "web"}'; echo
+  curl -s -X POST http://127.0.0.1:8000/api/notes -H "Content-Type: application/json" -d '{"text": "Smoke test note", "mood": 4, "energy": 3, "source": "cli"}'; echo
   ```

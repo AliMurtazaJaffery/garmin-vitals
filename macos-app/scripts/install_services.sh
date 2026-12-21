@@ -2,7 +2,7 @@
 # install_services.sh — make Garmin Vitals permanent on this Mac:
 #   1. Build + install /Applications/GarminVitalsBar.app (ad-hoc signed menu bar app)
 #   2. Install two per-user LaunchAgents (start at login + keep alive):
-#        com.garminvitals.backend  — FastAPI + Web UI on HOST:PORT from repo .env
+#        com.garminvitals.backend  — FastAPI backend for the desktop app on HOST:PORT from .env
 #        com.garminvitals.menubar  — GarminVitalsBar.app menu bar client
 #
 # Usage:
@@ -184,7 +184,7 @@ cat <<EOF
 Done — Garmin Vitals is now permanent.
 
   App:        $APP_DEST
-  Web UI:     http://127.0.0.1:${ENV_PORT:-8000}/
+  Backend:    http://127.0.0.1:${ENV_PORT:-8000} (JSON API used by the app)
   Agents:     $BACKEND_PLIST
               $MENUBAR_PLIST
   Logs:       $LOG_DIR/

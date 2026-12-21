@@ -1,12 +1,12 @@
-"""FastAPI application: JSON API + static Web UI serving for Garmin Vitals.
+"""FastAPI JSON API for the Garmin Vitals macOS desktop app.
 
 Run from ``backend/``::
 
     uvicorn app.main:app --reload
 
 Bind address comes from ``HOST`` / ``PORT`` in the repo-root ``.env``
-(default ``127.0.0.1:8000``). Set ``HOST=0.0.0.0`` to open the Web UI from an
-iPhone on local Wi-Fi / Tailscale.
+(default ``127.0.0.1:8000``). The macOS menu bar app and dashboard talk to this
+local API; there is no browser front end.
 """
 
 from __future__ import annotations
@@ -17,8 +17,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from . import chat, db, evaluator, garmin_auth, garmin_sync
@@ -57,9 +56,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Static assets: /static/styles.css, /static/app.js, ...
-app.mount("/static", StaticFiles(directory=str(_settings.web_dir)), name="static")
 
 
 # ---------------------------------------------------------------------------
@@ -116,22 +112,6 @@ class NoteCreate(BaseModel):
     def _clean_source(cls, value: str) -> str:
         cleaned = (value or "iphone").strip().lower()
         return cleaned or "iphone"
-
-
-# ---------------------------------------------------------------------------
-# Web UI
-# ---------------------------------------------------------------------------
-
-
-@app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    """Serve the single-page dashboard (static assets live under /static/...)."""
-    settings = get_settings()
-    return FileResponse(
-        settings.web_dir / "index.html",
-        media_type="text/html",
-        headers={"Cache-Control": "no-cache"},
-    )
 
 
 # ---------------------------------------------------------------------------

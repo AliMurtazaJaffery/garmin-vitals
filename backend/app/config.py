@@ -68,10 +68,6 @@ class Settings:
     opencode_go_base_url: str
     chat_config_path: Path
 
-    @property
-    def web_dir(self) -> Path:
-        return REPO_ROOT / "web"
-
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
