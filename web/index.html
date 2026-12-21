@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#060a12" />
+  <meta name="description" content="Garmin Vitals — local-first health dashboard and AI recovery brief." />
+  <title>Garmin Vitals</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2334d399'/%3E%3Cpath d='M32 50 15 34a10 10 0 0 1 14-14l3 3 3-3a10 10 0 0 1 14 14Z' fill='%2306120d'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <!-- Chart.js via CDN; app.js shows a clean fallback message if it cannot load (offline). -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <div class="app">
+    <header class="topbar" id="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 5.6a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 1 0-7.4 7.4L12 21.4l8.8-8.4a5.2 5.2 0 0 0 0-7.4Z"/></svg>
+        </div>
+        <div class="brand-text">
+          <h1>Garmin Vitals</h1>
+          <p class="brand-sub"><span id="vitals-date">—</span> · local-first health dashboard</p>
+        </div>
+      </div>
+
+      <div class="topbar-meta">
+        <span id="status-pill" class="pill pill-muted" title="Server mode"><span class="pill-dot" aria-hidden="true"></span><span id="status-text">Loading</span></span>
+        <span id="last-sync" class="muted small">Loading…</span>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="segmented" role="group" aria-label="History range">
+          <button type="button" class="seg-btn" data-range="7" aria-pressed="false">7D</button>
+          <button type="button" class="seg-btn is-active" data-range="14" aria-pressed="true">14D</button>
+          <button type="button" class="seg-btn" data-range="30" aria-pressed="false">30D</button>
+        </div>
+        <button type="button" id="sync-btn" class="btn btn-secondary">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.5 6.2M3 12a9 9 0 0 1 15.5-6.2"/><path d="M3 4v5h5M21 20v-5h-5"/></svg>
+          <span class="btn-label">Sync</span>
+        </button>
+        <button type="button" id="evaluate-btn" class="btn btn-primary">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></svg>
+          <span class="btn-label">Evaluate</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="offline-banner" class="banner hidden" role="alert">
+      <div><strong>Backend offline.</strong> <span id="offline-message">Start the server with <code>uvicorn app.main:app --reload</code> from <code>backend/</code>.</span></div>
+      <button type="button" id="retry-btn" class="btn btn-small">Retry</button>
+    </div>
+
+    <main>
+      <!-- Today KPI grid -->
+      <section class="section" aria-labelledby="today-heading">
+        <div class="section-head">
+          <h2 id="today-heading">Today</h2>
+          <span id="today-date" class="muted small"></span>
+        </div>
+        <div id="kpi-grid" class="kpi-grid" aria-live="polite"></div>
+        <div id="kpi-empty" class="card empty hidden">
+          <p><strong>No vitals yet.</strong> Hit <em>Sync</em> to load data — in demo mode this seeds 30 days instantly.</p>
+        </div>
+      </section>
+
+      <!-- AI Evaluation Card -->
+      <section class="section" aria-labelledby="ai-heading">
+        <div class="section-head">
+          <h2 id="ai-heading">AI Recovery Brief</h2>
+          <span id="ai-provider-tag" class="muted small"></span>
+        </div>
+        <article id="ai-card" class="ai-card" aria-live="polite">
+          <div class="ai-empty">
+            <div class="ai-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></svg>
+            </div>
+            <h3>No AI brief yet</h3>
+            <p class="muted">Turn your recent vitals, activities and notes into a grounded readiness label with clear observations and recommendations.</p>
+            <button type="button" class="btn btn-primary" data-action="evaluate">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/></svg>
+              <span class="btn-label">Evaluate now</span>
+            </button>
+          </div>
+        </article>
+      </section>
+
+      <!-- Trend Charts -->
+      <section class="section" aria-labelledby="trends-heading">
+        <div class="section-head">
+          <h2 id="trends-heading">Trends</h2>
+          <span id="trends-range-label" class="muted small">Last 14 days</span>
+        </div>
+        <div class="charts-grid">
+          <article class="card chart-card">
+            <header>
+              <h3>HRV &amp; Resting HR</h3>
+              <p>HRV last-night average (ms, left) vs resting heart rate (bpm, right)</p>
+            </header>
+            <div class="chart-wrap">
+              <canvas id="chart-hrv-rhr" role="img" aria-label="Line chart of HRV and resting heart rate over time"></canvas>
+              <div class="chart-fallback hidden"></div>
+            </div>
+          </article>
+
+          <article class="card chart-card">
+            <header>
+              <h3>Body Battery &amp; Stress</h3>
+              <p>Daily Body Battery high / low against average stress (0–100)</p>
+            </header>
+            <div class="chart-wrap">
+              <canvas id="chart-battery-stress" role="img" aria-label="Line chart of Body Battery high, Body Battery low and average stress"></canvas>
+              <div class="chart-fallback hidden"></div>
+            </div>
+          </article>
+
+          <article class="card chart-card wide">
+            <header>
+              <h3>Sleep Stages</h3>
+              <p>Nightly sleep duration stacked by Deep, Light, REM and Awake (hours)</p>
+            </header>
+            <div class="chart-wrap">
+              <canvas id="chart-sleep" role="img" aria-label="Stacked bar chart of nightly sleep stages in hours"></canvas>
+              <div class="chart-fallback hidden"></div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Recent Activities -->
+      <section class="section" aria-labelledby="activities-heading">
+        <div class="section-head">
+          <h2 id="activities-heading">Recent Activities</h2>
+          <span id="activities-count" class="muted small"></span>
+        </div>
+        <div class="card table-card">
+          <div id="activities-empty" class="empty hidden">No activities found yet — run a Sync to pull them in.</div>
+          <div class="table-scroll">
+            <table id="activities-table" class="activities-table">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Activity</th>
+                  <th scope="col" class="num">Distance</th>
+                  <th scope="col" class="num">Duration</th>
+                  <th scope="col" class="num">Pace</th>
+                  <th scope="col" class="num">Avg HR</th>
+                </tr>
+              </thead>
+              <tbody id="activities-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quick Note -->
+      <section class="section" aria-labelledby="notes-heading">
+        <div class="section-head">
+          <h2 id="notes-heading">Quick Note</h2>
+          <span class="muted small">Posts to <code>/api/notes</code> — same endpoint the iPhone Action Button Shortcut uses</span>
+        </div>
+        <div class="notes-layout">
+          <form id="note-form" class="card note-form">
+            <label class="sr-only" for="note-text">Note</label>
+            <textarea id="note-text" name="text" rows="2" maxlength="1000" placeholder="How do you feel right now? (e.g. slept well, legs heavy after intervals…)" required></textarea>
+
+            <div class="note-meta">
+              <div class="pill-picker" data-field="mood" role="group" aria-label="Mood, 1 to 5">
+                <span class="pill-label" aria-hidden="true">Mood</span>
+                <button type="button" class="pill-opt" data-value="1" aria-pressed="false" aria-label="Mood 1 of 5">1</button>
+                <button type="button" class="pill-opt" data-value="2" aria-pressed="false" aria-label="Mood 2 of 5">2</button>
+                <button type="button" class="pill-opt" data-value="3" aria-pressed="false" aria-label="Mood 3 of 5">3</button>
+                <button type="button" class="pill-opt" data-value="4" aria-pressed="false" aria-label="Mood 4 of 5">4</button>
+                <button type="button" class="pill-opt" data-value="5" aria-pressed="false" aria-label="Mood 5 of 5">5</button>
+              </div>
+              <div class="pill-picker" data-field="energy" role="group" aria-label="Energy, 1 to 5">
+                <span class="pill-label" aria-hidden="true">Energy</span>
+                <button type="button" class="pill-opt" data-value="1" aria-pressed="false" aria-label="Energy 1 of 5">1</button>
+                <button type="button" class="pill-opt" data-value="2" aria-pressed="false" aria-label="Energy 2 of 5">2</button>
+                <button type="button" class="pill-opt" data-value="3" aria-pressed="false" aria-label="Energy 3 of 5">3</button>
+                <button type="button" class="pill-opt" data-value="4" aria-pressed="false" aria-label="Energy 4 of 5">4</button>
+                <button type="button" class="pill-opt" data-value="5" aria-pressed="false" aria-label="Energy 5 of 5">5</button>
+              </div>
+            </div>
+
+            <div class="note-actions">
+              <button type="submit" id="note-submit" class="btn btn-primary">
+                <span class="btn-spinner" aria-hidden="true"></span>
+                <span class="btn-label">Save note</span>
+              </button>
+            </div>
+          </form>
+
+          <div class="card notes-list-card">
+            <h3>Recent notes <span class="muted small">(last 7 days)</span></h3>
+            <ul id="notes-list" class="notes-list"></ul>
+            <p id="notes-empty" class="empty small hidden">No notes yet — add one to test the endpoint.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      Local-first: your health data stays on this machine unless you enable a cloud LLM provider.<br />
+      Informational only — not medical advice.
+    </footer>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+</body>
+</html>

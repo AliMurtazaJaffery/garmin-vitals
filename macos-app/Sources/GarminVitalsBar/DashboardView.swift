@@ -1,0 +1,1034 @@
+// DashboardView.swift
+// Expanded "Garmin Vitals" window (min 760x540): range picker, KPI cards,
+// native Swift Charts (HRV/RHR, Body Battery/Stress, Sleep stages),
+// AI evaluation panel, recent activities list and a quick note composer.
+
+import SwiftUI
+import Charts
+
+// MARK: - Dashboard
+
+struct DashboardView: View {
+    @EnvironmentObject private var store: AppStore
+    @State private var showSettings = false
+    @State private var noteText = ""
+    @State private var noteMood: Int?
+    @State private var noteEnergy: Int?
+
+    var body: some View {
+        ZStack {
+            Color.gvBackground.ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header
+
+                    if let error = store.errorMessage {
+                        OfflineBanner(
+                            title: store.isOffline ? "Backend offline" : "Last action failed",
+                            message: error,
+                            isRetrying: store.isLoading,
+                            onRetry: { Task { await store.refreshAll() } }
+                        )
+                    }
+
+                    if store.garminNeedsConnection {
+                        GarminConnectBanner(
+                            title: "Garmin not connected",
+                            message: "Connect your Garmin account (with 2FA if enabled) to sync real data from Garmin Connect.",
+                            actionTitle: "Connect Garmin"
+                        ) {
+                            store.promptGarminLogin(reason: nil)
+                        }
+                    }
+
+                    kpiSection
+                    evaluationSection
+                    chartsSection
+                    activitiesSection
+                    notesSection
+                }
+                .padding(20)
+                .frame(maxWidth: 1060, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(minWidth: 760, minHeight: 540)
+        .background(Color.gvBackground)
+        .preferredColorScheme(.dark)
+        .task {
+            store.startAutoRefresh()
+            if store.today == nil { await store.refreshAll() }
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+                .environmentObject(store)
+        }
+        .sheet(
+            isPresented: $store.showGarminLogin,
+            onDismiss: { store.garminLoginSheetDismissed() }
+        ) {
+            GarminLoginView()
+                .environmentObject(store)
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text("Garmin Vitals")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(Color.gvText)
+                    if let health = store.health {
+                        StatusPill(
+                            text: health.demoMode ? "DEMO" : "LIVE",
+                            tint: health.demoMode ? .gvAmber : .gvGreen
+                        )
+                    }
+                }
+                Text(headerSubtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Picker(
+                "Range",
+                selection: Binding(
+                    get: { store.rangeDays },
+                    set: { newValue in Task { await store.setRange(newValue) } }
+                )
+            ) {
+                Text("7D").tag(7)
+                Text("14D").tag(14)
+                Text("30D").tag(30)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 168)
+
+            Button {
+                Task { await store.sync() }
+            } label: {
+                Label(store.isSyncing ? "Syncing…" : "Sync", systemImage: "arrow.clockwise")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .disabled(store.isSyncing)
+
+            Button {
+                Task { await store.evaluate() }
+            } label: {
+                Label(store.isEvaluating ? "Evaluating…" : "Evaluate", systemImage: "sparkles")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.gvGreen)
+            .foregroundStyle(Color.gvInk)
+            .disabled(store.isEvaluating)
+
+            Button {
+                store.promptGarminLogin(reason: nil)
+            } label: {
+                Image(systemName: store.health?.hasGarminTokens == true ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .help(store.health?.hasGarminTokens == true ? "Garmin account — reconnect" : "Connect Garmin account")
+
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .help("Backend settings")
+        }
+    }
+
+    private var headerSubtitle: String {
+        guard let health = store.health else { return "Waiting for the backend on \(store.baseURLString)…" }
+        let syncText = health.lastSync.map { "Synced \(Format.relative(from: $0))" } ?? "Not synced yet"
+        let dataDate = store.today?.vitals.map { " · Latest data \(Format.shortDate(day: $0.date))" } ?? ""
+        return "\(syncText) · LLM: \(health.llmProvider)\(dataDate)"
+    }
+
+    private func sectionHeader(_ title: String, trailing: String = "") -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color.gvText)
+            Spacer()
+            if !trailing.isEmpty {
+                Text(trailing)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.gvMuted)
+            }
+        }
+    }
+
+    // MARK: KPI cards
+
+    private var kpiSection: some View {
+        let v = store.today?.vitals
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
+        let hrvDigits: Int = {
+            guard let hrv = v?.hrvLastNightAvg else { return 0 }
+            return abs(hrv.rounded() - hrv) > 0.05 ? 1 : 0
+        }()
+
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("Today", trailing: v.map { Format.dayTitle(day: $0.date) } ?? "")
+            if let v {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    DashboardKPI(
+                        title: "Body Battery",
+                        icon: "battery.75percent",
+                        value: Format.intText(v.bodyBatteryCurrent),
+                        unit: v.bodyBatteryCurrent == nil ? nil : "/ 100",
+                        caption: "⚡ +\(Format.intText(v.bodyBatteryCharged)) charged · −\(Format.intText(v.bodyBatteryDrained)) drained",
+                        tint: .gvGreen,
+                        progress: v.bodyBatteryCurrent.map { min(max(Double($0) / 100.0, 0), 1) }
+                    )
+                    DashboardKPI(
+                        title: "Sleep",
+                        icon: "moon.stars.fill",
+                        value: Format.intText(v.sleepScore),
+                        unit: v.sleepScore == nil ? nil : "/ 100",
+                        caption: "\(Format.hoursMinutes(fromSeconds: v.sleepDurationSec)) · Deep \(Format.hoursMinutes(fromSeconds: v.sleepDeepSec)) · REM \(Format.hoursMinutes(fromSeconds: v.sleepRemSec))",
+                        tint: .gvIndigo,
+                        progress: v.sleepScore.map { min(max(Double($0) / 100.0, 0), 1) }
+                    )
+                    DashboardKPI(
+                        title: "HRV",
+                        icon: "heart.fill",
+                        value: Format.doubleText(v.hrvLastNightAvg, digits: hrvDigits),
+                        unit: v.hrvLastNightAvg == nil ? nil : "ms",
+                        caption: "7-day avg \(Format.doubleText(v.hrvWeeklyAvg, digits: 1)) ms · \((v.hrvStatus ?? "—").capitalized)",
+                        tint: .gvRose,
+                        progress: nil
+                    )
+                    DashboardKPI(
+                        title: "Resting HR",
+                        icon: "waveform.path.ecg",
+                        value: Format.intText(v.restingHr),
+                        unit: v.restingHr == nil ? nil : "bpm",
+                        caption: "Day range \(Format.intText(v.minHr))–\(Format.intText(v.maxHr)) bpm",
+                        tint: .gvRose,
+                        progress: nil
+                    )
+                    DashboardKPI(
+                        title: "Stress",
+                        icon: "bolt.fill",
+                        value: Format.intText(v.stressAvg),
+                        unit: v.stressAvg == nil ? nil : "avg",
+                        caption: "Peak \(Format.intText(v.stressMax))",
+                        tint: .gvAmber,
+                        progress: v.stressAvg.map { min(max(Double($0) / 100.0, 0), 1) }
+                    )
+                    DashboardKPI(
+                        title: "Steps",
+                        icon: "figure.walk",
+                        value: Format.intText(v.steps),
+                        unit: v.steps == nil ? nil : "steps",
+                        caption: v.distanceM.map { String(format: "%.2f km covered", $0 / 1000.0) } ?? "Distance unavailable",
+                        tint: .gvSky,
+                        progress: v.steps.map { min(max(Double($0) / 10000.0, 0), 1) }
+                    )
+                    if v.trainingReadiness != nil || v.vo2Max != nil {
+                        DashboardKPI(
+                            title: "Training Readiness",
+                            icon: "speedometer",
+                            value: Format.intText(v.trainingReadiness),
+                            unit: v.trainingReadiness == nil ? nil : "/ 100",
+                            caption: "VO2 Max \(Format.doubleText(v.vo2Max, digits: 1)) mL/kg/min",
+                            tint: .gvGreen,
+                            progress: v.trainingReadiness.map { min(max(Double($0) / 100.0, 0), 1) }
+                        )
+                    }
+                    DashboardKPI(
+                        title: "Calories",
+                        icon: "flame.fill",
+                        value: Format.intText(v.caloriesActive),
+                        unit: v.caloriesActive == nil ? nil : "active",
+                        caption: "Total \(Format.intText(v.caloriesTotal)) kcal",
+                        tint: .gvAmber,
+                        progress: nil
+                    )
+                }
+            } else {
+                Text("No vitals yet — hit Sync to load data (demo mode seeds 30 days instantly).")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 28)
+                    .gvCard()
+            }
+        }
+    }
+
+    // MARK: AI evaluation panel
+
+    private var evaluationSection: some View {
+        let evaluation = store.latestEvaluation
+        let trailing: String = {
+            guard let evaluation else { return "" }
+            let provider = evaluation.provider ?? "—"
+            let model = evaluation.model ?? "—"
+            return "\(provider) · \(model)"
+        }()
+
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("AI Recovery Brief", trailing: trailing)
+            if let evaluation {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 10) {
+                        ReadinessBadge(label: evaluation.readinessLabel ?? "Steady", large: true)
+                        Text(Readiness.descriptor(evaluation.readinessLabel))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.gvMuted)
+                        Spacer(minLength: 6)
+                        Text("Last \(evaluation.rangeDays ?? store.rangeDays) days · \(Format.relative(from: evaluation.createdAt))")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.gvMuted)
+                    }
+
+                    Text(evaluation.summary ?? "")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(Color.gvText)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(alignment: .top, spacing: 12) {
+                        bulletColumn(
+                            title: "Observations",
+                            icon: "eye.fill",
+                            items: evaluation.observationList,
+                            emptyText: "No observations were returned.",
+                            tint: .gvSky
+                        )
+                        bulletColumn(
+                            title: "Recommendations",
+                            icon: "checkmark.seal.fill",
+                            items: evaluation.recommendationList,
+                            emptyText: "No recommendations were returned.",
+                            tint: .gvGreen
+                        )
+                    }
+                }
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.gvGreen.opacity(0.11),
+                                    Color.gvSky.opacity(0.06),
+                                    Color.gvSurface
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color.gvGreen.opacity(0.24), lineWidth: 1)
+                )
+            } else {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.gvGreen)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("No AI brief yet")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.gvText)
+                        Text("Hit Evaluate to analyze your last \(store.rangeDays) days with \(store.health?.llmProvider ?? "the configured provider").")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.gvMuted)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .gvCard()
+            }
+        }
+    }
+
+    private func bulletColumn(
+        title: String,
+        icon: String,
+        items: [String],
+        emptyText: String,
+        tint: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(title.uppercased(), systemImage: icon)
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(Color.gvMuted)
+            if items.isEmpty {
+                Text(emptyText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.gvMuted)
+            } else {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .top, spacing: 7) {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 5, height: 5)
+                            .padding(.top, 5)
+                        Text(item)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.gvText.opacity(0.92))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.18))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
+    }
+
+    // MARK: Charts
+
+    private var chartsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("Trends", trailing: "Last \(store.rangeDays) days")
+            if store.history.isEmpty {
+                Text("No history yet — run a Sync to populate the trend charts.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 26)
+                    .gvCard()
+            } else {
+                VStack(spacing: 12) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ChartCard(
+                            title: "HRV & Resting HR",
+                            subtitle: "HRV last-night avg (ms) vs resting HR (bpm)"
+                        ) {
+                            HRVChart(history: store.history)
+                        }
+                        ChartCard(
+                            title: "Body Battery & Stress",
+                            subtitle: "Daily high / low and average stress (0–100)"
+                        ) {
+                            BatteryStressChart(history: store.history)
+                        }
+                    }
+                    ChartCard(
+                        title: "Sleep Stages",
+                        subtitle: "Nightly sleep stacked by Deep, Light, REM and Awake (hours)"
+                    ) {
+                        SleepChart(history: store.history)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Activities
+
+    private var activitiesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader(
+                "Recent Activities",
+                trailing: store.activities.isEmpty ? "" : "\(store.activities.count) most recent"
+            )
+            VStack(spacing: 0) {
+                if store.activities.isEmpty {
+                    Text("No activities yet — run a Sync to pull them in.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.gvMuted)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 26)
+                } else {
+                    ForEach(Array(store.activities.enumerated()), id: \.element.id) { index, activity in
+                        ActivityRow(activity: activity)
+                        if index < store.activities.count - 1 {
+                            Divider()
+                                .overlay(Color.gvBorder)
+                                .padding(.leading, 52)
+                        }
+                    }
+                }
+            }
+            .gvCard(padding: 6, cornerRadius: 16)
+        }
+    }
+
+    // MARK: Quick note
+
+    private var notesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("Quick Note", trailing: "POST /api/notes · same endpoint as the iPhone Shortcut")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    TextField("How do you feel right now?", text: $noteText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.gvText)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.black.opacity(0.25))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(Color.gvBorder, lineWidth: 1)
+                        )
+                        .onSubmit { submitNote() }
+
+                    Button {
+                        submitNote()
+                    } label: {
+                        HStack(spacing: 5) {
+                            if store.isSavingNote {
+                                ProgressView().controlSize(.mini)
+                            }
+                            Text(store.isSavingNote ? "Saving…" : "Save Note")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.gvGreen)
+                    .foregroundStyle(Color.gvInk)
+                    .disabled(
+                        store.isSavingNote
+                            || noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+                }
+
+                HStack(spacing: 18) {
+                    scorePicker(title: "Mood", selection: $noteMood, tint: .gvGreen)
+                    scorePicker(title: "Energy", selection: $noteEnergy, tint: .gvAmber)
+                    Spacer(minLength: 0)
+                }
+
+                if !store.notes.isEmpty {
+                    Divider().overlay(Color.gvBorder)
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("RECENT NOTES")
+                            .font(.system(size: 9, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundStyle(Color.gvMuted)
+                        ForEach(Array(store.notes.prefix(4))) { note in
+                            HStack(alignment: .top, spacing: 9) {
+                                Text(Format.relative(from: note.createdAt))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(Color.gvMuted)
+                                    .frame(width: 62, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(note.text)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(Color.gvText.opacity(0.92))
+                                        .lineLimit(2)
+                                    HStack(spacing: 6) {
+                                        if let mood = note.mood { noteTag("Mood \(mood)/5") }
+                                        if let energy = note.energy { noteTag("Energy \(energy)/5") }
+                                        Text((note.source ?? "web").uppercased())
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .tracking(0.6)
+                                            .foregroundStyle(Color.gvMuted.opacity(0.8))
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                }
+            }
+            .gvCard(padding: 14, cornerRadius: 16)
+        }
+    }
+
+    private func scorePicker(title: String, selection: Binding<Int?>, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            Text(title.uppercased())
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.7)
+                .foregroundStyle(Color.gvMuted)
+            ForEach(1...5, id: \.self) { value in
+                let selected = selection.wrappedValue == value
+                Button {
+                    selection.wrappedValue = selected ? nil : value
+                } label: {
+                    Text("\(value)")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
+                        .frame(width: 25, height: 25)
+                        .foregroundStyle(selected ? Color.gvInk : Color.gvMuted)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(selected ? tint : Color.white.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(selected ? tint : Color.gvBorder, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func noteTag(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(Color.gvMuted)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.white.opacity(0.06), in: Capsule())
+    }
+
+    private func submitNote() {
+        let text = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let mood = noteMood
+        let energy = noteEnergy
+        Task {
+            let saved = await store.addNote(text: text, mood: mood, energy: energy)
+            if saved {
+                noteText = ""
+                noteMood = nil
+                noteEnergy = nil
+                store.statusMessage = "Note saved"
+            }
+        }
+    }
+}
+
+// MARK: - Dashboard KPI card
+
+private struct DashboardKPI: View {
+    let title: String
+    let icon: String
+    let value: String
+    let unit: String?
+    let caption: String
+    let tint: Color
+    let progress: Double?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Text(title.uppercased())
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(value)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.gvText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                if let unit {
+                    Text(unit)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.gvMuted)
+                        .lineLimit(1)
+                }
+            }
+
+            Text(caption)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Color.gvMuted)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+
+            if let progress {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [tint, tint.opacity(0.55)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(4, geometry.size.width * progress))
+                    }
+                }
+                .frame(height: 5)
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(Color.gvSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Chart card container
+
+private struct ChartCard<Content: View>: View {
+    let title: String
+    let subtitle: String
+    let content: Content
+
+    init(title: String, subtitle: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.subtitle = subtitle
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.gvText)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(2)
+            }
+            content
+                .frame(height: 190)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.gvSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
+    }
+}
+
+private struct ChartPoint: Identifiable {
+    let id = UUID()
+    let date: Date
+    let value: Double
+    let series: String
+}
+
+private func chartEmptyState(_ message: String = "No data in this range") -> some View {
+    Text(message)
+        .font(.system(size: 12))
+        .foregroundStyle(Color.gvMuted)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+}
+
+// MARK: - HRV & Resting HR chart
+
+private struct HRVChart: View {
+    let history: [DailyVitals]
+
+    private var points: [ChartPoint] {
+        var result: [ChartPoint] = []
+        for row in history {
+            guard let day = Format.parseDay(row.date) else { continue }
+            if let hrv = row.hrvLastNightAvg {
+                result.append(ChartPoint(date: day, value: hrv, series: "HRV (ms)"))
+            }
+            if let rhr = row.restingHr {
+                result.append(ChartPoint(date: day, value: Double(rhr), series: "Resting HR (bpm)"))
+            }
+        }
+        return result
+    }
+
+    private var yDomain: ClosedRange<Double> {
+        let values = points.map(\.value)
+        guard let low = values.min(), let high = values.max() else { return 40...80 }
+        let pad = max(3, (high - low) * 0.18)
+        return (low - pad)...(high + pad)
+    }
+
+    var body: some View {
+        if points.isEmpty {
+            chartEmptyState()
+        } else {
+            Chart(points) { point in
+                LineMark(
+                    x: .value("Day", point.date, unit: .day),
+                    y: .value("Value", point.value)
+                )
+                .foregroundStyle(by: .value("Metric", point.series))
+                .interpolationMethod(.catmullRom)
+                .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .symbol(by: .value("Metric", point.series))
+                .symbolSize(26)
+            }
+            .chartForegroundStyleScale([
+                "HRV (ms)": Color.gvGreen,
+                "Resting HR (bpm)": Color.gvRose
+            ])
+            .chartYScale(domain: yDomain)
+            .chartLegend(position: .top, alignment: .trailing, spacing: 8)
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+                    AxisGridLine().foregroundStyle(Color.white.opacity(0.04))
+                    AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { _ in
+                    AxisGridLine().foregroundStyle(Color.white.opacity(0.07))
+                    AxisValueLabel()
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Body Battery & Stress chart
+
+private struct BatteryStressChart: View {
+    let history: [DailyVitals]
+
+    private var points: [ChartPoint] {
+        var result: [ChartPoint] = []
+        for row in history {
+            guard let day = Format.parseDay(row.date) else { continue }
+            if let high = row.bodyBatteryHigh {
+                result.append(ChartPoint(date: day, value: Double(high), series: "Body Battery high"))
+            }
+            if let low = row.bodyBatteryLow {
+                result.append(ChartPoint(date: day, value: Double(low), series: "Body Battery low"))
+            }
+            if let stress = row.stressAvg {
+                result.append(ChartPoint(date: day, value: Double(stress), series: "Stress avg"))
+            }
+        }
+        return result
+    }
+
+    private func dash(for series: String) -> [CGFloat] {
+        series == "Body Battery low" ? [5, 4] : []
+    }
+
+    var body: some View {
+        if points.isEmpty {
+            chartEmptyState()
+        } else {
+            Chart(points) { point in
+                LineMark(
+                    x: .value("Day", point.date, unit: .day),
+                    y: .value("Score", point.value)
+                )
+                .foregroundStyle(by: .value("Metric", point.series))
+                .interpolationMethod(.catmullRom)
+                .lineStyle(
+                    StrokeStyle(
+                        lineWidth: 2,
+                        lineCap: .round,
+                        lineJoin: .round,
+                        dash: dash(for: point.series)
+                    )
+                )
+                .symbol(by: .value("Metric", point.series))
+                .symbolSize(22)
+            }
+            .chartForegroundStyleScale([
+                "Body Battery high": Color.gvSky,
+                "Body Battery low": Color(red: 0.13, green: 0.83, blue: 0.93),
+                "Stress avg": Color.gvAmber
+            ])
+            .chartYScale(domain: 0.0...100.0)
+            .chartLegend(position: .top, alignment: .trailing, spacing: 8)
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+                    AxisGridLine().foregroundStyle(Color.white.opacity(0.04))
+                    AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 5)) { _ in
+                    AxisGridLine().foregroundStyle(Color.white.opacity(0.07))
+                    AxisValueLabel()
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Sleep stages chart (stacked bars)
+
+private struct SleepSegment: Identifiable {
+    let id = UUID()
+    let date: Date
+    let stage: String
+    let hours: Double
+}
+
+private struct SleepChart: View {
+    let history: [DailyVitals]
+
+    private var segments: [SleepSegment] {
+        var result: [SleepSegment] = []
+        for row in history {
+            guard let day = Format.parseDay(row.date) else { continue }
+            let parts: [(String, Int?)] = [
+                ("Deep", row.sleepDeepSec),
+                ("Light", row.sleepLightSec),
+                ("REM", row.sleepRemSec),
+                ("Awake", row.sleepAwakeSec)
+            ]
+            for (stage, seconds) in parts {
+                guard let seconds, seconds > 0 else { continue }
+                result.append(SleepSegment(date: day, stage: stage, hours: Double(seconds) / 3600.0))
+            }
+        }
+        return result
+    }
+
+    var body: some View {
+        if segments.isEmpty {
+            chartEmptyState("No sleep data in this range")
+        } else {
+            Chart(segments) { segment in
+                BarMark(
+                    x: .value("Day", segment.date, unit: .day),
+                    y: .value("Hours", segment.hours)
+                )
+                .foregroundStyle(by: .value("Stage", segment.stage))
+                .cornerRadius(2)
+            }
+            .chartForegroundStyleScale([
+                "Deep": Color.gvIndigo,
+                "Light": Color.gvSky,
+                "REM": Color.gvViolet,
+                "Awake": Color.gvAmber
+            ])
+            .chartLegend(position: .top, alignment: .trailing, spacing: 8)
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 8)) { _ in
+                    AxisGridLine().foregroundStyle(Color.white.opacity(0.04))
+                    AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 5)) { _ in
+                    AxisGridLine().foregroundStyle(Color.white.opacity(0.07))
+                    AxisValueLabel()
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Activity row
+
+private struct ActivityRow: View {
+    let activity: ActivityRecord
+
+    private var style: (icon: String, label: String, tint: Color) {
+        let type = (activity.activityType ?? "").lowercased()
+        if type.contains("run") {
+            return ("figure.run", "Running", .gvGreen)
+        }
+        if type.contains("cycl") || type.contains("bik") {
+            return ("figure.outdoor.cycle", "Cycling", .gvAmber)
+        }
+        if type.contains("walk") || type.contains("hik") {
+            return ("figure.walk", "Walking", .gvSky)
+        }
+        if type.contains("strength") || type.contains("weight") || type.contains("train") || type.contains("core") {
+            return ("dumbbell.fill", "Strength", .gvViolet)
+        }
+        return ("heart.fill", (activity.activityType ?? "Activity").capitalized, .gvMuted)
+    }
+
+    var body: some View {
+        let style = self.style
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(style.tint.opacity(0.14))
+                    .frame(width: 32, height: 32)
+                Image(systemName: style.icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(style.tint)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activity.name ?? "Activity")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.gvText)
+                    .lineLimit(1)
+                Text("\(Format.shortDate(day: activity.date)) · \(style.label)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(1)
+            }
+            .layoutPriority(1)
+
+            Spacer(minLength: 6)
+
+            metric("Distance", activity.distanceM.map { String(format: "%.2f km", $0 / 1000.0) } ?? "—")
+            metric("Duration", Format.duration(activity.durationSec))
+            metric("Pace", Format.pace(activity.avgPaceSecPerKm).map { "\($0) /km" } ?? "—")
+            metric("Avg HR", activity.avgHr.map { "\($0) bpm" } ?? "—")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+    }
+
+    private func metric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            Text(label.uppercased())
+                .font(.system(size: 8.5, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(Color.gvMuted.opacity(0.8))
+            Text(value)
+                .font(.system(size: 11.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(Color.gvText.opacity(0.92))
+                .lineLimit(1)
+        }
+        .frame(minWidth: 58, alignment: .trailing)
+    }
+}

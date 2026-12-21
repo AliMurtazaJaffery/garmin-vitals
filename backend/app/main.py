@@ -1,0 +1,245 @@
+"""FastAPI application: JSON API + static Web UI serving for Garmin Vitals.
+
+Run from ``backend/``::
+
+    uvicorn app.main:app --reload
+
+Bind address comes from ``HOST`` / ``PORT`` in the repo-root ``.env``
+(default ``127.0.0.1:8000``). Set ``HOST=0.0.0.0`` to open the Web UI from an
+iPhone on local Wi-Fi / Tailscale.
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+
+from . import db, evaluator, garmin_auth, garmin_sync, mock_data
+from .config import get_settings
+
+logger = logging.getLogger("garmin_vitals")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+# ---------------------------------------------------------------------------
+# Lifespan: schema creation + demo seeding
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    db.init_db()
+    if settings.demo_mode:
+        try:
+            counts = mock_data.ensure_mock_data()
+            logger.info(
+                "DEMO_MODE enabled — seeded %s vitals days and %s activities",
+                counts["synced_days"],
+                counts["synced_activities"],
+            )
+        except Exception:  # pragma: no cover - never block startup on demo seeding
+            logger.exception("Failed to seed demo data")
+    else:
+        logger.info("LIVE mode — database: %s", settings.db_path)
+    yield
+
+
+app = FastAPI(title="Garmin Vitals", version="1.0.0", lifespan=lifespan)
+
+_settings = get_settings()
+_origins = list(_settings.cors_origins)
+_allow_all = "*" in _origins
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"] if _allow_all else _origins,
+    allow_credentials=not _allow_all,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Static assets: /static/styles.css, /static/app.js, ...
+app.mount("/static", StaticFiles(directory=str(_settings.web_dir)), name="static")
+
+
+# ---------------------------------------------------------------------------
+# Request models
+# ---------------------------------------------------------------------------
+
+
+class EvaluateRequest(BaseModel):
+    days: int = Field(default=7, ge=1, le=90)
+
+
+class GarminLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=512)
+
+
+class GarminMfaRequest(BaseModel):
+    login_id: str = Field(min_length=8, max_length=128)
+    code: str = Field(min_length=1, max_length=16)
+
+
+class NoteCreate(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    mood: int | None = Field(default=None, ge=1, le=5)
+    energy: int | None = Field(default=None, ge=1, le=5)
+    source: str = Field(default="iphone", max_length=32)
+
+    @field_validator("text")
+    @classmethod
+    def _clean_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("text must not be blank")
+        return cleaned
+
+    @field_validator("source")
+    @classmethod
+    def _clean_source(cls, value: str) -> str:
+        cleaned = (value or "iphone").strip().lower()
+        return cleaned or "iphone"
+
+
+# ---------------------------------------------------------------------------
+# Web UI
+# ---------------------------------------------------------------------------
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    """Serve the single-page dashboard (static assets live under /static/...)."""
+    settings = get_settings()
+    return FileResponse(
+        settings.web_dir / "index.html",
+        media_type="text/html",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# API
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/health")
+def health() -> dict:
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "demo_mode": settings.demo_mode,
+        "last_sync": db.get_last_sync(),
+        "llm_provider": settings.llm_provider,
+        "has_garmin_tokens": garmin_sync.has_garmin_tokens(),
+    }
+
+
+@app.get("/api/today")
+def today() -> dict:
+    """Latest day's daily_vitals row + today's notes + latest evaluation."""
+    day = db.today_str()
+    return {
+        "date": day,
+        "vitals": db.get_latest_vitals(),
+        "notes": db.get_notes_for_date(day),
+        "evaluation": db.get_latest_evaluation(),
+    }
+
+
+@app.get("/api/history")
+def history(days: int = Query(default=14, ge=1, le=365)) -> list[dict]:
+    """Array of daily_vitals ordered ascending by date (7, 14, 30, 90 supported)."""
+    return db.get_daily_vitals(days)
+
+
+@app.get("/api/activities")
+def activities(limit: int = Query(default=20, ge=1, le=200)) -> list[dict]:
+    """Recent activities ordered descending by start_time."""
+    return db.get_recent_activities(limit)
+
+
+@app.get("/api/garmin/status")
+def garmin_status() -> dict:
+    """Non-secret Garmin connection state for the app's account screen."""
+    return garmin_auth.auth_status()
+
+
+@app.post("/api/garmin/login")
+def garmin_login(req: GarminLoginRequest) -> dict:
+    """Sign in to Garmin Connect from the UI.
+
+    Returns {"status": "ok"} when tokens were saved, or
+    {"status": "mfa_required", "login_id": ...} when Garmin asks for a code.
+    """
+    try:
+        return garmin_auth.start_login(req.email, req.password)
+    except garmin_auth.GarminLoginError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/garmin/login/mfa")
+def garmin_login_mfa(req: GarminMfaRequest) -> dict:
+    """Complete a Garmin sign-in with the verification code."""
+    try:
+        return garmin_auth.complete_mfa(req.login_id, req.code)
+    except garmin_auth.GarminLoginError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/sync")
+def sync(days: int = Query(default=14, ge=1, le=90)) -> dict:
+    """Demo mode: ensure mock data exists. Live mode: fetch Garmin Connect data.
+
+    Returns 401 when Garmin tokens are missing/expired so the app can prompt
+    the user to reconnect in the UI.
+    """
+    try:
+        return garmin_sync.sync_garmin_data(days)
+    except garmin_sync.GarminAuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+@app.post("/api/evaluate")
+def evaluate(req: EvaluateRequest) -> dict:
+    """Run the configured LLM evaluator, persist it and return the evaluation."""
+    try:
+        return evaluator.evaluate_vitals(req.days)
+    except evaluator.EvaluatorError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/evaluations/latest")
+def latest_evaluation() -> dict | None:
+    """Most recent evaluation row, or null if none has been generated yet."""
+    return db.get_latest_evaluation()
+
+
+@app.post("/api/notes")
+def create_note(note: NoteCreate) -> dict:
+    """Insert a note for today (built for the iPhone Action Button Shortcut)."""
+    return db.add_note(
+        text=note.text,
+        mood=note.mood,
+        energy=note.energy,
+        source=note.source,
+    )
+
+
+@app.get("/api/notes")
+def notes(days: int = Query(default=7, ge=1, le=365)) -> list[dict]:
+    """Recent notes, newest first."""
+    return db.get_notes(days=days)
+
+
+if __name__ == "__main__":  # pragma: no cover - convenience runner
+    import uvicorn
+
+    runner_settings = get_settings()
+    uvicorn.run("app.main:app", host=runner_settings.host, port=runner_settings.port, reload=False)

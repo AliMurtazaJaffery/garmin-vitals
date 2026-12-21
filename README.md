@@ -1,0 +1,601 @@
+# Garmin Vitals
+
+A local-first personal health dashboard and AI recovery evaluator for a Garmin watch + Mac + iPhone.
+
+- **`backend/`** — Python + FastAPI + SQLite + `garminconnect` + pluggable LLM evaluator (Ollama / Gemini / OpenAI / Anthropic / offline `mock`).
+- **`web/`** — Dark-mode responsive dashboard (pure HTML + CSS + vanilla JS + Chart.js via CDN) served by FastAPI. Works on Mac and iPhone over local Wi-Fi / Tailscale.
+- **`macos-app/`** — Native SwiftUI menu bar app (`MenuBarExtra` popover + expanded dashboard `Window` with Swift Charts) talking to the same local API.
+
+Nothing leaves your machine unless you explicitly enable a cloud LLM provider. The app is informational only and is **not medical advice**.
+
+---
+
+## Repository structure
+
+```text
+garmin-vitals/
+├── README.md
+├── opencode.json            # Registers the local garmin-vitals MCP server for OpenCode
+├── .env.example
+├── .gitignore
+├── backend/
+│   ├── requirements.txt
+│   ├── app/
+│   │   ├── __init__.py
+│   │   ├── main.py          # FastAPI app, routes, static Web UI serving
+│   │   ├── config.py        # Settings from .env
+│   │   ├── db.py            # SQLite schema & CRUD helpers
+│   │   ├── garmin_sync.py   # garminconnect token cache + data sync
+│   │   ├── garmin_auth.py   # UI sign-in / MFA flow (tokens saved to .garmin_tokens)
+│   │   ├── mock_data.py     # Deterministic 30-day demo data generator
+│   │   ├── evaluator.py     # Pluggable LLM evaluation (Ollama / Gemini / OpenAI / Anthropic / mock)
+│   │   └── mcp_server.py    # MCP stdio server — exposes the data/tools to OpenCode
+│   └── scripts/
+│       └── garmin_login.py  # Optional CLI login (the app has a built-in sign-in sheet)
+├── web/
+│   ├── index.html           # Single-page dark-mode dashboard
+│   ├── styles.css           # Custom polish & responsive layout
+│   └── app.js               # Fetches API, renders KPI cards, charts, activities, AI brief
+└── macos-app/
+    ├── Package.swift        # Swift Package Manager executable (macOS 14+)
+    ├── scripts/
+    │   ├── build_app.sh              # release build → GarminVitalsBar.app (icon + ad-hoc sign)
+    │   ├── make_icon.swift           # draws the 1024px app icon with AppKit
+    │   ├── install_services.sh       # install /Applications app + LaunchAgents (auto-start)
+    │   └── uninstall_services.sh     # stop & remove the LaunchAgents / app
+    └── Sources/
+        └── GarminVitalsBar/
+            ├── GarminVitalsBarApp.swift  # @main + MenuBarExtra + Dashboard Window
+            ├── Models.swift              # Codable structs matching backend API
+            ├── APIClient.swift           # Async URLSession client + AppStore
+            ├── MenuBarView.swift         # Compact popover with today's vitals & actions
+            ├── GarminLoginView.swift     # In-app Garmin sign-in / MFA sheet + connect banner
+            └── DashboardView.swift       # Expanded window with trends, activities, AI brief
+```
+
+At runtime the backend also creates (all git-ignored):
+
+- `data/garmin_vitals.db` — SQLite database (WAL mode)
+- `.garmin_tokens/` — cached Garmin OAuth/session tokens (live mode only)
+- `macos-app/build/` — local release `.app` bundle produced by `build_app.sh` (installed copy lives in `/Applications/GarminVitalsBar.app`)
+
+---
+
+## Requirements
+
+- macOS 14+ (Sonoma/Sequoia or newer; Apple Silicon recommended)
+- Python 3.10+ (3.13 tested)
+- Swift 5.9+ toolchain (Xcode 15+ **or** Command Line Tools; see the [Swift build note](#swift-build-note) below if you only have Command Line Tools)
+- Optional: [Ollama](https://ollama.com) for fully local LLM briefs (or any of the cloud API keys)
+
+---
+
+## Quick start — Demo Mode (fastest first run)
+
+Demo mode needs **no Garmin login and no LLM**: the backend seeds 30 days of deterministic mock vitals + 12 activities on startup, and `LLM_PROVIDER=mock` produces a grounded AI brief from real DB averages.
+
+```bash
+# 1. Go to the project root (the folder containing backend/, web/, macos-app/)
+cd garmin-vitals
+
+# 2. Create your local config (DEMO_MODE=true is already the default)
+cp .env.example .env
+# For instant offline AI briefs, switch the evaluator to the deterministic mock provider:
+sed -i '' 's/^LLM_PROVIDER=.*/LLM_PROVIDER=mock/' .env
+# (skip the sed line if you already have Ollama running with llama3.2)
+
+# 3. Create a virtualenv and install backend dependencies
+python3 -m venv backend/.venv
+source backend/.venv/bin/activate
+pip install -r backend/requirements.txt
+
+# 4. Run the API + Web UI
+cd backend
+uvicorn app.main:app --reload
+```
+
+Open <http://127.0.0.1:8000/> in your browser.
+
+Now the UI shows:
+
+- **Top bar** — `DEMO` status pill, last-synced time, `7D | 14D | 30D` range selector, **Sync**, **Evaluate**
+- **Today KPI grid** — Body Battery, Sleep Score (+ Deep/REM/Light bar), HRV (+ status badge), Resting HR (+ 7-day delta), Stress, Steps, Training Readiness / VO2 Max, Calories
+- **AI Recovery Brief** — readiness badge (`Push` / `Steady` / `Recover`), summary, Observations, Recommendations, provider/model + timestamp
+- **Trends** — Chart.js line charts for HRV & Resting HR and Body Battery / Stress, plus stacked sleep-stage bars
+- **Recent Activities** — 12 mock runs, walks, rides and strength sessions with distance, duration, pace and avg HR
+- **Quick Note** — one-line input + mood/energy pills (1–5) posting to `POST /api/notes`
+
+The macOS menu bar app works against the same server (see below). The dashboard auto-refreshes every 60 seconds and on every button press.
+
+Want it to live in the menu bar permanently and start at every login? Skip the manual Terminal steps next time and run `macos-app/scripts/install_services.sh` — see [Permanent install](#permanent-install-menu-bar-app--auto-start-backend).
+
+---
+
+## Run the macOS menu bar app
+
+Start the backend first (see above), then in a second terminal:
+
+```bash
+cd macos-app
+swift run
+```
+
+- A heart icon with a compact number (Body Battery, or resting HR) appears in the menu bar.
+- Click it to open the 340 pt popover: 2×2 KPI grid (Body Battery, Sleep Score, HRV, Stress) + Resting HR & Steps row, mini AI readiness strip, and buttons: **Sync**, **Evaluate**, **Open Dashboard**, **Open Web UI**, **Quit**.
+- **Open Dashboard** opens the full window (min 760×540) with range picker (7D/14D/30D), KPI cards, Swift Charts (HRV & Resting HR, Body Battery & Stress, stacked Sleep Stages), the AI brief, recent activities, and a quick-note composer.
+- The gear icon opens a **Settings sheet** where you can change the backend URL (default `http://127.0.0.1:8000`). The URL is persisted in `UserDefaults`.
+- **Garmin account, entirely in the UI:** the footer's **Garmin / Connect Garmin** button (and the person icon in the dashboard) opens a sign-in sheet for your Garmin email + password, followed by a verification-code step when Garmin asks for MFA. If **Sync** fails because the token expired, the sheet opens automatically and retries the sync after you sign in. No Terminal or CLI login is ever required. When `.env` has `DEMO_MODE=false` and no token is saved, a "Garmin not connected" banner offers **Connect**.
+- The app auto-refreshes every **5 minutes** in the background via a `Task` timer, and refreshes when the popover opens if data is stale.
+- If the backend is not running, the app shows a friendly "Backend offline" banner with a **Retry** button instead of failing silently.
+
+Prefer to just compile?
+
+```bash
+cd macos-app
+swift build
+```
+
+<a id="swift-build-note"></a>
+### Swift build note (Command Line Tools only)
+
+On a machine with **full Xcode**, `swift build` / `swift run` work as-is.
+
+If you only have **Command Line Tools** and see this error while building:
+
+```text
+error: external macro implementation type 'SwiftUIMacros.StateMacro' could not be found for macro 'State()';
+plugin for module 'SwiftUIMacros' not found
+```
+
+your default SDK's SwiftUI exposes `@State`/`@Environment` as macros, but the macro plugin is not shipped in Command Line Tools. Build against an older installed SDK that still uses SwiftUI property wrappers (macOS 15.2 SDK works):
+
+```bash
+cd macos-app
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk swift build
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk swift run
+```
+
+(Installing full Xcode, or selecting it with `sudo xcode-select -s /Applications/Xcode.app`, also fixes the default toolchain.)
+
+---
+
+## Permanent install (menu bar app + auto-start backend)
+
+For everyday use you don't need to open Terminal at all. The helper scripts install a real `.app` bundle and two per-user LaunchAgents so **both the menu bar app and the backend start automatically at every login and stay alive**.
+
+```bash
+cd macos-app
+./scripts/install_services.sh
+```
+
+What this does:
+
+1. **`build_app.sh --install`**
+   - Runs `swift build -c release` (auto-falls back to an older installed SDK if the SwiftUIMacros plugin is missing, so it works on Command Line Tools–only Macs too).
+   - Wraps the binary into `GarminVitalsBar.app` with `Info.plist` (`LSUIElement=true` → menu bar only, no Dock icon), a generated `AppIcon.icns`, and an ad-hoc code signature.
+   - Copies it to `/Applications/GarminVitalsBar.app` (2.6 MB).
+2. **Writes `~/Library/LaunchAgents/`**
+   - `com.garminvitals.backend.plist` — runs `backend/.venv/bin/python -m app.main` from `backend/` (honours `HOST`/`PORT` and all other settings in the repo-root `.env`). `RunAtLoad` + `KeepAlive`.
+   - `com.garminvitals.menubar.plist` — runs `/Applications/GarminVitalsBar.app/Contents/MacOS/GarminVitalsBar` in the Aqua GUI session. `RunAtLoad` + `KeepAlive`.
+3. **Bootstraps both immediately** into your login session and verifies `/api/health`. From then on they start at every login (no Terminal window, no `swift run`).
+
+The scripts must be run as your normal desktop user (not `sudo`). Keep the repo where it is — the agents reference its absolute path; if you move the repo, re-run `install_services.sh`.
+
+### Day-to-day commands
+
+```bash
+# Check status (state / pid / runs)
+launchctl print gui/$(id -u)/com.garminvitals.backend  | grep -E "state|pid|runs"
+launchctl print gui/$(id -u)/com.garminvitals.menubar  | grep -E "state|pid|runs"
+
+# Restart backend after editing .env (or to pick up new code)
+launchctl kickstart -k gui/$(id -u)/com.garminvitals.backend
+
+# Restart the menu bar app after rebuilding it
+./scripts/build_app.sh --install
+launchctl kickstart -k gui/$(id -u)/com.garminvitals.menubar
+
+# Logs
+tail -f ~/Library/Logs/GarminVitals/backend.log       # API access log
+tail -f ~/Library/Logs/GarminVitals/backend.err.log   # startup / errors
+tail -f ~/Library/Logs/GarminVitals/menubar.err.log
+
+# Uninstall
+./scripts/uninstall_services.sh                 # stop + remove LaunchAgents
+./scripts/uninstall_services.sh --remove-app    # also delete /Applications/GarminVitalsBar.app
+./scripts/uninstall_services.sh --remove-app --remove-logs
+```
+
+Opening `http://127.0.0.1:8000/` in a browser or launching the app manually still works too — the backend is the same service.
+
+---
+
+## Switching to real Garmin data
+
+This integration talks to **Garmin Connect** (the cloud), not to the watch over Bluetooth. Your watch syncs to the Garmin Connect app on your phone, Garmin Connect syncs to the cloud, and this backend pulls the cloud data with your Garmin account.
+
+### Your Garmin Forerunner 170 — getting data ready
+
+The Forerunner 170 records everything this dashboard displays: **HRV Status**, **Training Readiness**, **Training Status / acute load**, **Sleep Score + sleep stages**, **Body Battery**, **Stress**, **Resting HR**, **VO₂ Max**, **Pulse Ox (SpO₂)**, **respiration**, **steps/calories** and **activities** (runs, walks, rides, strength, etc.).
+
+1. **Pair the watch** with the Garmin Connect app on your iPhone (Bluetooth), and keep the app installed.
+2. **Wear it overnight** with sleep tracking on — HRV, sleep stages, sleep score, Body Battery, respiration and SpO₂ are overnight metrics. Also enable **Pulse Ox** in the watch/app settings if you want SpO₂.
+3. **Sync the watch** (open Garmin Connect app → sync, or hold the watch's sync action) and confirm today's data shows up at <https://connect.garmin.com>. Only what has reached Garmin Connect can be pulled here.
+4. **Expect a baseline period:** Garmin needs about **3 weeks of consistent overnight wear** before **HRV Status** gets its personal baseline and **Training Readiness** produces full scores. Early on those two may be blank — the app handles that gracefully (HRV shows "—", the Training Readiness card hides when neither readiness nor VO₂ Max is available). Everything else works from the first synced night/day.
+5. If HRV Status or Training Readiness widgets are paused in Garmin Connect, open **Garmin Connect → Performance Stats** and resume them.
+
+### Sync steps
+
+**Everyday path — no command line needed.** Set `DEMO_MODE=false` in `.env` once (and restart the backend), then use the app:
+
+1. Click the heart icon in the menu bar → **Connect Garmin** (footer or banner) or the person icon in the dashboard. If a token is missing/expired, **Sync** opens this sheet for you automatically.
+2. Enter your Garmin email + password. If Garmin asks for 2FA, the same sheet switches to a **Verification code** step (authenticator app, SMS or email).
+3. On success the sheet closes, tokens are saved to `.garmin_tokens/`, and (when triggered by Sync) the sync retries automatically. The first live sync also removes any old demo/mock rows so only real Garmin data remains.
+4. Click **Sync** anytime for fresh readings. `days` is 14 by default; a live sync takes roughly **a minute** for 14 days because each metric is fetched per day with polite pauses. Then click **Evaluate** or ask OpenCode for the analysis.
+
+No password is stored on disk — the backend only uses it for that sign-in request and saves Garmin session tokens (owner-only permissions, git-ignored). Your account email is remembered in `.garmin_tokens/email.txt` (non-secret) just to prefill the form next time. If tokens later expire, Sync returns `401`, and the app reopens the Garmin sheet asking you to reconnect.
+
+**Optional: initial setup or headless/CLI login.** You can instead put credentials in `.env` and run the CLI once:
+
+```bash
+cd backend
+.venv/bin/python scripts/garmin_login.py
+# Prompts for email/password if blank in .env; prompts "Garmin MFA/2FA code:" when needed.
+# ✓ Logged in. Garmin tokens saved to: .../.garmin_tokens
+```
+
+Then set `DEMO_MODE=false` in `.env` and restart the backend:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.garminvitals.backend
+```
+
+The backend API can also be called directly for setup/automation:
+
+```bash
+# Sign in (returns {"status":"mfa_required","login_id":"..."} when Garmin wants a code)
+curl -X POST http://127.0.0.1:8000/api/garmin/login \
+  -H "Content-Type: application/json" -d '{"email":"you@example.com","password":"…"}'
+# Finish the MFA step
+curl -X POST http://127.0.0.1:8000/api/garmin/login/mfa \
+  -H "Content-Type: application/json" -d '{"login_id":"...","code":"123456"}'
+# Connection state
+curl http://127.0.0.1:8000/api/garmin/status
+# Sync
+curl -X POST "http://127.0.0.1:8000/api/sync?days=14"
+# {"synced_days":14,"synced_activities":5,"synced_at":"..."}
+```
+
+How live sync works (`backend/app/garmin_sync.py`):
+
+- Loads cached tokens with `Garmin().login(token_dir)` — passwords are never hardcoded or needed at runtime.
+- Fetches each metric independently (`get_stats`, `get_sleep_data`, `get_hrv_data`, `get_body_battery`, `get_stress_data`, `get_training_readiness`, `get_activities`), each wrapped in its own `try/except`. If your watch does not expose a field on a given day (e.g. training readiness before the HRV baseline, or SpO₂ if Pulse Ox is off), that column is `None` and the rest of the day still syncs. The UI hides or shows "—" gracefully for missing values.
+- Pauses `0.2s` between per-day requests to avoid rate limiting.
+- Removes mock-seeded rows once live authentication succeeds, so demo data never mixes with real readings.
+- If tokens are missing/expired, `POST /api/sync` returns **`401`** with a message telling the user to reconnect; the macOS app catches this and opens the Garmin sign-in sheet automatically.
+
+> Tip: to go back to demo data at any time, set `DEMO_MODE=true` and restart the backend. You can also delete `data/garmin_vitals.db*` to start fresh.
+
+---
+
+## Switching the LLM provider
+
+Set `LLM_PROVIDER` in `.env` and restart the backend. All providers use plain `httpx` calls — no provider SDKs.
+
+| `LLM_PROVIDER` | Required configuration | Notes |
+| --- | --- | --- |
+| `mock` | none | Deterministic, offline. Computes a grounded evaluation from your actual DB averages (HRV, resting HR trend, sleep, Body Battery, stress, steps, notes). Great for UI testing. |
+| `ollama` | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Local & private (recommended default on M1). `POST {OLLAMA_BASE_URL}/api/chat` with `format: "json"`. |
+| `gemini` | `GEMINI_API_KEY`, `GEMINI_MODEL` | Gemini REST `generateContent` with `responseMimeType: application/json`. |
+| `openai` | `OPENAI_API_KEY`, `OPENAI_MODEL` | `POST https://api.openai.com/v1/chat/completions` with `response_format: {"type":"json_object"}`. |
+| `anthropic` | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | `POST https://api.anthropic.com/v1/messages` (JSON-only system prompt). |
+
+### Ollama (free, local, private)
+
+```bash
+brew install ollama            # or download from https://ollama.com
+ollama serve                   # keep running in its own terminal
+ollama pull llama3.2           # or any model you like
+```
+
+`.env`:
+
+```dotenv
+LLM_PROVIDER=ollama
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=llama3.2
+```
+
+Restart the backend and click **Evaluate**. (The first request after `ollama pull` can take a little longer while the model loads.)
+
+### Cloud providers (Gemini / OpenAI / Anthropic)
+
+```dotenv
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=...
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+```dotenv
+LLM_PROVIDER=openai
+OPENAI_API_KEY=sk-...
+OPENAI_MODEL=gpt-4o-mini
+```
+
+```dotenv
+LLM_PROVIDER=anthropic
+ANTHROPIC_API_KEY=sk-ant-...
+ANTHROPIC_MODEL=claude-3-5-haiku-latest
+```
+
+With a cloud provider selected, the compact JSON payload of your selected vitals range, up to 10 recent activities and recent notes is sent to that provider when you press **Evaluate**.
+
+### Evaluation behavior
+
+`evaluate_vitals(days)` sends the model a strict system prompt: act as a grounded, non-medical recovery & energy assistant, reference only numbers in the payload, never diagnose, and return strict JSON:
+
+```json
+{
+  "readiness_label": "Push | Steady | Recover",
+  "summary": "2-3 sentence overview grounded in the user's actual numbers.",
+  "observations": ["Short trend bullet 1", "Short trend bullet 2", "Short trend bullet 3"],
+  "recommendations": ["Actionable suggestion for focus/work", "Actionable suggestion for training/recovery"]
+}
+```
+
+- Markdown code fences around the JSON are stripped automatically.
+- If the model returns invalid JSON, the app falls back cleanly by placing the raw text into `summary`.
+- If a provider is unreachable/misconfigured, the API returns `502` with a helpful `detail` message and the UI surfaces it as a toast/banner.
+- Results are saved in the `evaluations` table; `GET /api/evaluations/latest` and `GET /api/today` return the newest one.
+
+---
+
+## Use it from OpenCode (MCP) — no Ollama needed
+
+Instead of configuring an LLM provider for the dashboard's **Evaluate** button, you can let **OpenCode itself** read and analyze your Garmin Vitals data with whatever model OpenCode is already using. This is done with a local **MCP server** (`backend/app/mcp_server.py`), registered in the repo-root `opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "garmin-vitals": {
+        "type": "local",
+        "command": [".venv/bin/python", "-m", "app.mcp_server"],
+        "cwd": "backend"
+      }
+    }
+  }
+}
+```
+
+OpenCode starts the server automatically when this folder is open (config changes apply live; no restart needed). Check the connection:
+
+```sh
+cd "/Users/alimurtaza/Desktop/Projects/garmin stat"
+opencode mcp list        # garmin-vitals should show as connected
+```
+
+The `mcp` Python package is in `backend/requirements.txt` (re-run `pip install -r backend/requirements.txt` if you set up the venv before this was added).
+
+### Tools exposed
+
+| Tool | What it does |
+| --- | --- |
+| `get_overview` | Compact snapshot: demo/live mode, LLM provider, row counts, latest vitals, latest evaluation. Start here. |
+| `get_today` | Latest day's vitals + today's notes + latest evaluation (same as `GET /api/today`). |
+| `get_history` (`days`, optional `fields`) | Daily vitals, ascending by date (1–365 days). Pass `fields` to slim columns for context. |
+| `get_activities` (`limit`) | Recent activities with distance, pace, HR, calories, elevation. |
+| `get_notes` (`days`) | Recent notes with mood/energy/source/text. |
+| `get_latest_evaluation` / `list_evaluations` | Stored AI evaluations. |
+| `add_note` (`text`, `mood`, `energy`, `source`) | Save a note for today. |
+| `sync_data` (`days`) | Demo: reseed 30 mock days. Live: pull from Garmin Connect using cached tokens. |
+| `run_evaluation` (`days`) | Run the backend's configured `LLM_PROVIDER` evaluator and store it. |
+
+The server reads/writes the same SQLite DB as the FastAPI backend, so it works even while the backend restarts. `DEMO_MODE` / `LLM_PROVIDER` in `.env` still apply — in demo mode the numbers are deterministic mock data (the tools report `demo_mode`). Tools return structured JSON.
+
+### Example prompts to OpenCode
+
+- “Use `garmin-vitals` to call `get_overview`, then review my last 14 days of HRV, resting HR and sleep. What stands out?”
+- “Look at my recent activities and vitals and suggest whether today should be a Push, Steady or Recover day. Explain which numbers drove your call.”
+- “Add a note: ‘Felt flat after intervals’, mood 2, energy 2 — then check whether that matches the last 3 days of trend data.”
+- “Compare my weekly HRV average against how much sleep I’m getting and give me a practical plan for the next 3 days.”
+
+The dashboard **Evaluate** button still uses `LLM_PROVIDER` in `.env` (currently `mock`, so it works offline). Ollama code and settings are untouched for when you want to try local models later.
+
+To disable OpenCode integration, delete the `garmin-vitals` entry from `opencode.json` (or set `"disabled": true` inside it).
+
+---
+
+## API reference
+
+All responses are JSON. The server binds to `127.0.0.1:8000` by default (`HOST`/`PORT` in `.env`).
+
+| Method & Path | Purpose |
+| --- | --- |
+| `GET /` | Serves `web/index.html` (static assets at `/static/...`). |
+| `GET /api/health` | `{ status, demo_mode, last_sync, llm_provider, has_garmin_tokens }`. |
+| `GET /api/garmin/status` | `{ has_tokens, email, pending_login, demo_mode }` — non-secret account state for the sign-in sheet. |
+| `POST /api/garmin/login` | Body: `{ "email": "...", "password": "..." }`. Signs in to Garmin Connect from the UI. Returns `{ "status": "ok" }` (tokens saved) or `{ "status": "mfa_required", "login_id": "...", "message": "..." }`. Errors: 400 bad credentials/code, 429 rate-limited, 502 Garmin unreachable. |
+| `POST /api/garmin/login/mfa` | Body: `{ "login_id": "...", "code": "123456" }`. Completes an MFA sign-in and saves tokens. Returns `{ "status": "ok" }`; a wrong code returns 400 and keeps the pending session for retry (10-minute TTL). |
+| `GET /api/today` | `{ date, vitals, notes, evaluation }` — latest `daily_vitals` row + today's notes + latest evaluation. |
+| `GET /api/history?days=14` | Array of `daily_vitals` ordered ascending by date (7, 14, 30, 90 supported). |
+| `GET /api/activities?limit=20` | Recent activities ordered descending by `start_time`. |
+| `POST /api/sync?days=14` | Demo mode: ensures mock 30-day data exists. Live mode: removes leftover mock rows, fetches last `days` from Garmin Connect using cached tokens and upserts into SQLite. Returns `{ synced_days, synced_activities, synced_at }`. Returns **401** when the Garmin token is missing/expired so the app can prompt for sign-in. |
+| `POST /api/evaluate` | Body: `{ "days": 7 }`. Runs the configured LLM on vitals + up to 10 activities + notes, saves it in `evaluations`, and returns it. |
+| `GET /api/evaluations/latest` | Most recent evaluation row (with parsed `observations`/`recommendations` arrays), or `null`. |
+| `POST /api/notes` | Body: `{ "text": "...", "mood": 4, "energy": 3, "source": "iphone" }` (`mood`/`energy` optional 1–5). Inserts a note for today and returns it. |
+| `GET /api/notes?days=7` | Recent notes, newest first. |
+
+The Web UI is also at `http://127.0.0.1:8000/` and interactive API docs at `http://127.0.0.1:8000/docs`.
+
+### curl examples
+
+```bash
+curl http://127.0.0.1:8000/api/health
+curl http://127.0.0.1:8000/api/today
+curl "http://127.0.0.1:8000/api/history?days=14"
+curl "http://127.0.0.1:8000/api/activities?limit=20"
+
+# Sync (demo mode guarantees 30 mock days; live mode pulls from Garmin; 401 = reconnect needed)
+curl -X POST "http://127.0.0.1:8000/api/sync?days=14"
+
+# Garmin connection state / in-app sign-in endpoints
+curl http://127.0.0.1:8000/api/garmin/status
+# curl -X POST http://127.0.0.1:8000/api/garmin/login -H "Content-Type: application/json" -d '{"email":"...","password":"..."}'
+# curl -X POST http://127.0.0.1:8000/api/garmin/login/mfa -H "Content-Type: application/json" -d '{"login_id":"...","code":"123456"}'
+
+# Run the AI evaluation for the last 7 days
+curl -X POST http://127.0.0.1:8000/api/evaluate \
+  -H "Content-Type: application/json" \
+  -d '{"days": 7}'
+
+curl http://127.0.0.1:8000/api/evaluations/latest
+
+# Add a note (same as the iPhone Shortcut)
+curl -X POST http://127.0.0.1:8000/api/notes \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Slept great, legs feel fresh", "mood": 4, "energy": 4, "source": "iphone"}'
+
+curl "http://127.0.0.1:8000/api/notes?days=7"
+```
+
+---
+
+## Connecting your iPhone 16 Pro Max (local Wi-Fi / Tailscale)
+
+The Web UI is responsive and designed to work in mobile Safari.
+
+1. **Bind the backend to your LAN/Tailscale interface.** In `.env`:
+
+   ```dotenv
+   HOST=0.0.0.0
+   ```
+
+   Restart the backend. (`CORS_ORIGINS=*` is already the default so the API accepts requests from the phone on your local network.)
+
+2. **Find your Mac's address:**
+
+   ```bash
+   ipconfig getifaddr en0        # local Wi-Fi IP, e.g. 192.168.1.42
+   tailscale ip -4               # if you use Tailscale, e.g. 100.101.102.103
+   ```
+
+   Make sure macOS Firewall allows incoming connections for Python if prompted.
+
+3. **Open the Web UI on the iPhone:** `http://<mac-ip>:8000/` (e.g. `http://192.168.1.42:8000/`). Optional: Share → **Add to Home Screen** for a full-screen app icon.
+
+4. **Action Button Shortcut → `POST /api/notes`.** In the Shortcuts app:
+
+   1. Create a new shortcut named e.g. **Vibe Check**.
+   2. Add **Dictate Text** (or **Ask for Input**) to capture what you want to say.
+   3. Add **Get Contents of URL**:
+      - URL: `http://<mac-ip>:8000/api/notes`
+      - Method: `POST`
+      - Headers: `Content-Type: application/json`
+      - Request Body: `JSON`
+        - `text` (Text) → the dictated text
+        - `mood` (Number) → e.g. `4` (optional)
+        - `energy` (Number) → e.g. `3` (optional)
+        - `source` (Text) → `iphone`
+   4. Assign the shortcut to the **Action Button** (Settings → Action Button → Shortcut → choose your shortcut).
+   5. (Optional) Test from your Mac first:
+
+      ```bash
+      curl -X POST "http://<mac-ip>:8000/api/notes" \
+        -H "Content-Type: application/json" \
+        -d '{"text": "Mid-day check-in from Shortcuts", "mood": 4, "energy": 3, "source": "iphone"}'
+      ```
+
+   Notes appear in the Web UI's Quick Note list and in `GET /api/today`, and are included in the context for the next AI evaluation.
+
+> On macOS, local network prompts may ask you to allow incoming connections for your Python/uvicorn process the first time.
+
+---
+
+## Configuration reference (`.env`)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | Bind address. Use `0.0.0.0` to reach the Web UI from your iPhone over Wi-Fi/Tailscale. |
+| `PORT` | `8000` | API + Web UI port. |
+| `DB_PATH` | `./data/garmin_vitals.db` | SQLite database path, resolved relative to the repo root. |
+| `GARMIN_TOKEN_DIR` | `./.garmin_tokens` | Where the cached Garmin session tokens live. |
+| `DEMO_MODE` | `true` | `true`: seed deterministic 30-day mock data and skip Garmin entirely. `false`: live Garmin sync using cached tokens. |
+| `GARMIN_EMAIL` / `GARMIN_PASSWORD` | empty | Optional; used only by `scripts/garmin_login.py` if you don't want to type them at the prompt. |
+| `LLM_PROVIDER` | `ollama` | `ollama` \| `gemini` \| `openai` \| `anthropic` \| `mock`. |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | `http://127.0.0.1:11434` / `llama3.2` | Local Ollama settings. |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | empty / `gemini-2.5-flash` | Gemini settings. |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | empty / `gpt-4o-mini` | OpenAI settings. |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | empty / `claude-3-5-haiku-latest` | Anthropic settings. |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins, or `*` for any (local SwiftUI / Web / LAN testing). |
+
+Notes:
+
+- `.env` lives at the **repo root**, so it applies whether you start `uvicorn app.main:app` from `backend/` or from the repo root. Relative paths (`DB_PATH`, `GARMIN_TOKEN_DIR`) are resolved against the repo root.
+- Real environment variables override `.env`.
+- Restart `uvicorn` (or rely on `--reload` for code changes; `.env` changes need a restart) after editing values.
+
+### SQLite schema (summary)
+
+`backend/app/db.py` creates, in WAL mode with `sqlite3.Row`:
+
+- `daily_vitals` (`date` PK, resting/min/max HR, HRV status + last-night/weekly averages, Body Battery current/high/low/charged/drained, stress avg/max, sleep score + duration/deep/light/REM/awake seconds, steps, calories total/active, distance, SpO2, respiration, VO2 max, training readiness, `raw_json`, `synced_at`)
+- `activities` (`activity_id` PK, `start_time`, `date`, `name`, `activity_type`, duration, distance, avg/max HR, calories, avg pace sec/km, elevation gain, `raw_json`, `synced_at`)
+- `evaluations` (`id` PK, `created_at`, `range_days`, `provider`, `model`, readiness label, summary, observations/recommendations JSON, raw response)
+- `notes` (`id` PK, `created_at`, `date`, `source`, mood, energy, text) — ready for the iPhone Action Button workflow
+
+Dates are stored as `YYYY-MM-DD`; timestamps as UTC ISO-8601 (`2026-01-31T07:15:00Z`).
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| macOS app / Web UI says backend offline | Start the server: `cd backend && source .venv/bin/activate && uvicorn app.main:app --reload`. Confirm `curl http://127.0.0.1:8000/api/health`. In the macOS app, open the gear sheet and confirm the server URL. |
+| `Address already in use` on port 8000 | Another process is using the port. Stop it (`lsof -i :8000`) or change `PORT` in `.env` and update the macOS app's Settings sheet. |
+| `swift build` fails with `external macro implementation type 'SwiftUIMacros.StateMacro' could not be found` | Command Line Tools only + newer SDK. Use `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk swift build` (or install full Xcode). See [Swift build note](#swift-build-note). |
+| `LLM_PROVIDER=ollama` → 502 / "is Ollama running" | Run `ollama serve`, `ollama pull llama3.2`, verify `curl http://127.0.0.1:11434/api/tags`. Or set `LLM_PROVIDER=mock` for offline briefs. |
+| `GEMINI_API_KEY is not set` / `OPENAI_API_KEY is not set` / `ANTHROPIC_API_KEY is not set` | Add the key to `.env` and restart the backend, or switch `LLM_PROVIDER`. |
+| Garmin token expired / Sync asks you to reconnect | The menu bar app opens the **Garmin Verification/Reconnect** sheet automatically when Sync returns 401. Enter your password (and MFA code if asked). No Terminal needed. The CLI equivalent is `.venv/bin/python scripts/garmin_login.py` from `backend/`. |
+| Sign-in sheet shows "Garmin rejected that email or password" | Double-check credentials at <https://connect.garmin.com>. Accounts created with "Sign in with Apple/Google" need a Garmin email/password set first. If you hit rate limiting ("Too many Garmin sign-in attempts"), wait a few minutes. |
+| Sign-in sheet says verification session expired | Pending MFA sessions last 10 minutes and are kept in memory; choose **Start over** and enter your password again. |
+| Forerunner 170: HRV Status or Training Readiness is empty | Normal for the first ~3 weeks of overnight wear while Garmin builds your HRV baseline. Keep wearing the watch overnight; everything else (sleep, Body Battery, stress, resting HR, steps, activities) syncs immediately. |
+| Live sync returns `synced_days: 0` | Token may be stale, or the watch hasn't uploaded. Click Sync again; if it returns 401, reconnect via the Garmin sheet (or `.venv/bin/python scripts/garmin_login.py`). Check backend logs — individual endpoints that your watch doesn't expose are skipped by design. Also confirm the watch synced to the Garmin Connect app/cloud first. |
+| "Garmin not connected" banner won't go away | Click **Connect** and finish sign-in; then Sync. If `.env` has `DEMO_MODE=false`, confirm the backend was restarted after the `.env` edit (`launchctl kickstart -k gui/$(id -u)/com.garminvitals.backend`). |
+| Charts area is blank in the Web UI | Chart.js loads from jsDelivr CDN. Offline, the dashboard shows a fallback message; KPI cards, AI brief, activities and notes still work. The macOS app uses native Swift Charts and works fully offline. |
+| Forerunner fields show "—" or a card is hidden | Normal when a metric (e.g. Training Readiness, VO2 Max, SpO2) is not reported for that day. The Training Readiness card only appears when readiness or VO2 Max has a value. |
+| Want a clean slate | Stop the server, delete `data/garmin_vitals.db*` (demo data re-seeds on next startup with `DEMO_MODE=true`). |
+| iPhone can't connect | Ensure `.env` has `HOST=0.0.0.0`, restart the server, use the Mac's LAN/Tailscale IP (not `127.0.0.1`), and allow Python through the macOS firewall. |
+
+---
+
+## Privacy, safety & future extensions
+
+- **Local-first:** SQLite, the Web UI and the macOS app all run on your machine. Only the AI evaluation step contacts an external service, and only when `LLM_PROVIDER` is set to a cloud provider; `mock` and `ollama` stay fully local.
+- **Secrets:** `.env`, token caches, databases and build artifacts are git-ignored. Never commit them.
+- **Not medical advice:** the AI brief is a recovery/energy reflection, not a diagnosis. The system prompt explicitly forbids medical diagnosis.
+
+Hooks kept clean for future phases:
+
+- **iPhone Action Button voice check-in:** the notes table + `POST /api/notes` are already shaped for a Shortcut that dictates text and posts JSON.
+- **Live BLE heart rate:** a Python `bleak` worker or Swift `CoreBluetooth` listener reading Garmin "Broadcast Heart Rate" could publish into the same API/model.
+- **Bio-aware focus automation:** later, trigger macOS Focus modes or subtle break nudges from stress/HR spikes in the menu bar app.
+- **MCP server (implemented):** the SQLite vitals DB is exposed to OpenCode via `backend/app/mcp_server.py` — see [Use it from OpenCode (MCP)](#use-it-from-opencode-mcp--no-ollama-needed).
+
+---
+
+## Development notes
+
+- Always run the API from `backend/` (`cd backend && uvicorn app.main:app --reload`); the Web UI is served from `web/` via an absolute path, so the directory you start uvicorn from doesn't affect static files, but the documented commands assume `backend/`.
+- Quick endpoint smoke test while the server runs:
+
+  ```bash
+  for path in /api/health /api/today "/api/history?days=14" "/api/activities?limit=20" /api/evaluations/latest "/api/notes?days=7"; do
+    echo "== $path"; curl -s "http://127.0.0.1:8000$path" | head -c 300; echo
+  done
+  curl -s -X POST "http://127.0.0.1:8000/api/sync?days=14"; echo
+  curl -s -X POST http://127.0.0.1:8000/api/evaluate -H "Content-Type: application/json" -d '{"days": 7}'; echo
+  curl -s -X POST http://127.0.0.1:8000/api/notes -H "Content-Type: application/json" -d '{"text": "Smoke test note", "mood": 4, "energy": 3, "source": "web"}'; echo
+  ```

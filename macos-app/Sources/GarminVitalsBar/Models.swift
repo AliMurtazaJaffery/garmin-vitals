@@ -1,0 +1,286 @@
+// Models.swift
+// Codable structs matching the Garmin Vitals backend API + display formatters.
+// The JSONDecoder uses `.convertFromSnakeCase`, so `resting_hr` -> `restingHr`, etc.
+
+import Foundation
+
+// MARK: - API models
+
+struct HealthResponse: Codable, Sendable {
+    let status: String
+    let demoMode: Bool
+    let lastSync: String?
+    let llmProvider: String
+    let hasGarminTokens: Bool
+}
+
+struct DailyVitals: Codable, Identifiable, Sendable {
+    let date: String
+    let restingHr: Int?
+    let minHr: Int?
+    let maxHr: Int?
+    let hrvStatus: String?
+    let hrvLastNightAvg: Double?
+    let hrvWeeklyAvg: Double?
+    let bodyBatteryCurrent: Int?
+    let bodyBatteryHigh: Int?
+    let bodyBatteryLow: Int?
+    let bodyBatteryCharged: Int?
+    let bodyBatteryDrained: Int?
+    let stressAvg: Int?
+    let stressMax: Int?
+    let sleepScore: Int?
+    let sleepDurationSec: Int?
+    let sleepDeepSec: Int?
+    let sleepLightSec: Int?
+    let sleepRemSec: Int?
+    let sleepAwakeSec: Int?
+    let steps: Int?
+    let caloriesTotal: Int?
+    let caloriesActive: Int?
+    let distanceM: Double?
+    let spo2Avg: Double?
+    let respirationAvg: Double?
+    let vo2Max: Double?
+    let trainingReadiness: Int?
+    let rawJson: String?
+    let syncedAt: String?
+
+    var id: String { date }
+}
+
+struct ActivityRecord: Codable, Identifiable, Sendable {
+    let activityId: String
+    let startTime: String
+    let date: String
+    let name: String?
+    let activityType: String?
+    let durationSec: Double?
+    let distanceM: Double?
+    let avgHr: Int?
+    let maxHr: Int?
+    let calories: Int?
+    let avgPaceSecPerKm: Double?
+    let elevationGainM: Double?
+    let rawJson: String?
+    let syncedAt: String?
+
+    var id: String { activityId }
+}
+
+struct Evaluation: Codable, Identifiable, Sendable {
+    let id: Int?
+    let createdAt: String?
+    let rangeDays: Int?
+    let provider: String?
+    let model: String?
+    let readinessLabel: String?
+    let summary: String?
+    let observations: [String]?
+    let recommendations: [String]?
+    let observationsJson: String?
+    let recommendationsJson: String?
+    let rawResponse: String?
+
+    /// Observations as an array, falling back to the raw JSON column if needed.
+    var observationList: [String] {
+        if let observations, !observations.isEmpty { return observations }
+        return Format.jsonStringArray(observationsJson)
+    }
+
+    /// Recommendations as an array, falling back to the raw JSON column if needed.
+    var recommendationList: [String] {
+        if let recommendations, !recommendations.isEmpty { return recommendations }
+        return Format.jsonStringArray(recommendationsJson)
+    }
+}
+
+struct Note: Codable, Identifiable, Sendable {
+    let id: Int
+    let createdAt: String
+    let date: String
+    let source: String?
+    let mood: Int?
+    let energy: Int?
+    let text: String
+}
+
+struct TodayResponse: Codable, Sendable {
+    var date: String?
+    var vitals: DailyVitals?
+    var notes: [Note]
+    var evaluation: Evaluation?
+
+    enum CodingKeys: String, CodingKey {
+        case date, vitals, notes, evaluation
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        date = try container.decodeIfPresent(String.self, forKey: .date)
+        vitals = try container.decodeIfPresent(DailyVitals.self, forKey: .vitals)
+        notes = try container.decodeIfPresent([Note].self, forKey: .notes) ?? []
+        evaluation = try container.decodeIfPresent(Evaluation.self, forKey: .evaluation)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(date, forKey: .date)
+        try container.encodeIfPresent(vitals, forKey: .vitals)
+        try container.encode(notes, forKey: .notes)
+        try container.encodeIfPresent(evaluation, forKey: .evaluation)
+    }
+}
+
+struct SyncResponse: Codable, Sendable {
+    let syncedDays: Int
+    let syncedActivities: Int
+    let syncedAt: String
+}
+
+struct EvaluateRequest: Encodable, Sendable {
+    let days: Int
+}
+
+struct NoteRequest: Encodable, Sendable {
+    let text: String
+    let mood: Int?
+    let energy: Int?
+    let source: String
+}
+
+struct GarminStatusResponse: Codable, Sendable {
+    let hasTokens: Bool
+    let email: String?
+    let pendingLogin: Bool?
+    let demoMode: Bool
+}
+
+struct GarminLoginRequest: Encodable, Sendable {
+    let email: String
+    let password: String
+}
+
+struct GarminMfaRequest: Encodable, Sendable {
+    let loginId: String
+    let code: String
+}
+
+struct GarminLoginResponse: Codable, Sendable {
+    /// "ok" or "mfa_required"
+    let status: String
+    let loginId: String?
+    let message: String?
+}
+
+// MARK: - Display formatting
+
+enum Format {
+    private static func dayParts(_ day: String) -> (Int, Int, Int)? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return (parts[0], parts[1], parts[2])
+    }
+
+    /// Parse a `YYYY-MM-DD` calendar day in the current time zone.
+    static func parseDay(_ day: String) -> Date? {
+        guard let (year, month, d) = dayParts(day) else { return nil }
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = d
+        return Calendar.current.date(from: components)
+    }
+
+    /// Parse a UTC ISO-8601 timestamp (with or without fractional seconds).
+    static func parseISO(_ string: String?) -> Date? {
+        guard let string, !string.isEmpty else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: string) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        if let date = formatter.date(from: string) { return date }
+        // Last resort for naive local timestamps such as "2026-12-21T07:10:00"
+        let fallback = DateFormatter()
+        fallback.locale = Locale(identifier: "en_US_POSIX")
+        fallback.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return fallback.date(from: string)
+    }
+
+    static func intText(_ value: Int?) -> String {
+        guard let value else { return "—" }
+        return value.formatted(.number.grouping(.automatic))
+    }
+
+    static func doubleText(_ value: Double?, digits: Int = 0) -> String {
+        guard let value, value.isFinite else { return "—" }
+        return value.formatted(.number.precision(.fractionLength(digits)))
+    }
+
+    static func hoursMinutes(fromSeconds seconds: Int?) -> String {
+        guard let seconds, seconds > 0 else { return "—" }
+        let totalMinutes = Int((Double(seconds) / 60.0).rounded())
+        return String(format: "%dh %02dm", totalMinutes / 60, totalMinutes % 60)
+    }
+
+    static func duration(_ seconds: Double?) -> String {
+        guard let seconds, seconds > 0 else { return "—" }
+        let total = Int(seconds.rounded())
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+        }
+        return String(format: "%d:%02d", minutes, secs)
+    }
+
+    static func pace(_ secondsPerKm: Double?) -> String? {
+        guard let secondsPerKm, secondsPerKm > 0 else { return nil }
+        let total = Int(secondsPerKm.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    static func shortDate(day: String) -> String {
+        guard let date = parseDay(day) else { return day }
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
+        return formatter.string(from: date)
+    }
+
+    static func dayTitle(day: String) -> String {
+        guard let date = parseDay(day) else { return day }
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("EEEMMMd")
+        return formatter.string(from: date)
+    }
+
+    static func dateTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMMdjmm")
+        return formatter.string(from: date)
+    }
+
+    static func timestamp(_ iso: String?) -> String {
+        guard let date = parseISO(iso) else { return "—" }
+        return dateTime(date)
+    }
+
+    static func relative(from iso: String?) -> String {
+        guard let date = parseISO(iso) else { return "—" }
+        let diff = Date().timeIntervalSince(date)
+        if diff < 0 { return dateTime(date) }
+        if diff < 60 { return "just now" }
+        if diff < 3600 { return "\(Int(diff / 60))m ago" }
+        if diff < 86400 { return "\(Int(diff / 3600))h ago" }
+        return dateTime(date)
+    }
+
+    static func jsonStringArray(_ raw: String?) -> [String] {
+        guard let raw, let data = raw.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
+            return []
+        }
+        return parsed.compactMap { $0 as? String }
+    }
+}

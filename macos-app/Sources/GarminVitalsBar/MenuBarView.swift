@@ -1,0 +1,717 @@
+// MenuBarView.swift
+// Compact 340pt popover: today's vitals, AI readiness strip, actions, and the
+// optional Settings sheet for pointing at another backend URL.
+// Also hosts the shared theme + small reusable views used by DashboardView.
+
+import SwiftUI
+import AppKit
+
+// MARK: - Theme
+
+extension Color {
+    static let gvBackground = Color(red: 0.027, green: 0.043, blue: 0.071)
+    static let gvSurface = Color(red: 0.071, green: 0.106, blue: 0.165)
+    static let gvSurfaceRaised = Color(red: 0.098, green: 0.141, blue: 0.216)
+    static let gvBorder = Color.white.opacity(0.09)
+    static let gvGreen = Color(red: 0.204, green: 0.827, blue: 0.600)
+    static let gvSky = Color(red: 0.220, green: 0.741, blue: 0.973)
+    static let gvAmber = Color(red: 0.984, green: 0.749, blue: 0.141)
+    static let gvRose = Color(red: 0.984, green: 0.443, blue: 0.522)
+    static let gvViolet = Color(red: 0.655, green: 0.545, blue: 0.980)
+    static let gvIndigo = Color(red: 0.510, green: 0.549, blue: 0.973)
+    static let gvText = Color(red: 0.910, green: 0.935, blue: 0.973)
+    static let gvMuted = Color(red: 0.522, green: 0.584, blue: 0.674)
+    static let gvInk = Color(red: 0.024, green: 0.078, blue: 0.055)
+}
+
+// MARK: - Shared helpers
+
+enum Readiness {
+    static func normalized(_ raw: String?) -> String {
+        let value = (raw ?? "").lowercased()
+        if value.contains("push") { return "Push" }
+        if value.contains("recover") { return "Recover" }
+        return "Steady"
+    }
+
+    static func gradient(_ raw: String?) -> LinearGradient {
+        switch normalized(raw) {
+        case "Push":
+            return LinearGradient(
+                colors: [Color.gvGreen, Color(red: 0.52, green: 0.94, blue: 0.70)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case "Recover":
+            return LinearGradient(
+                colors: [Color.gvSky, Color.gvRose],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        default:
+            return LinearGradient(
+                colors: [Color.gvAmber, Color(red: 0.99, green: 0.88, blue: 0.55)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+    }
+
+    static func ink(_ raw: String?) -> Color {
+        normalized(raw) == "Recover" ? .white : Color.gvInk
+    }
+
+    static func descriptor(_ raw: String?) -> String {
+        switch normalized(raw) {
+        case "Push": return "Recovery is strong — green light for a demanding day"
+        case "Recover": return "Recovery is suppressed — downshift and recharge"
+        default: return "Recovery is balanced — train and work as planned"
+        }
+    }
+}
+
+extension View {
+    /// Standard dark card surface with subtle border.
+    func gvCard(padding: CGFloat = 14, cornerRadius: CGFloat = 16) -> some View {
+        self
+            .padding(padding)
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.gvSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(Color.gvBorder, lineWidth: 1)
+            )
+    }
+}
+
+// MARK: - Shared small views
+
+struct StatusPill: View {
+    let text: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(tint)
+                .frame(width: 5, height: 5)
+            Text(text)
+                .font(.system(size: 9.5, weight: .heavy))
+                .tracking(1.0)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(tint.opacity(0.14), in: Capsule())
+        .overlay(Capsule().stroke(tint.opacity(0.32), lineWidth: 1))
+    }
+}
+
+struct ReadinessBadge: View {
+    let label: String
+    var large: Bool = false
+
+    var body: some View {
+        let ink = Readiness.ink(label)
+        HStack(spacing: large ? 6 : 5) {
+            Circle()
+                .fill(ink.opacity(0.85))
+                .frame(width: large ? 7 : 5, height: large ? 7 : 5)
+            Text(Readiness.normalized(label).uppercased())
+                .font(.system(size: large ? 12 : 10, weight: .heavy))
+                .tracking(0.9)
+        }
+        .foregroundStyle(ink)
+        .padding(.horizontal, large ? 12 : 9)
+        .padding(.vertical, large ? 6 : 4)
+        .background(Readiness.gradient(label), in: Capsule())
+        .fixedSize()
+    }
+}
+
+struct OfflineBanner: View {
+    var title: String = "Backend offline"
+    let message: String
+    var isRetrying: Bool = false
+    var onRetry: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.gvRose)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(Color.gvText)
+                Text(message)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            if let onRetry {
+                Button(action: onRetry) {
+                    Text(isRetrying ? "Retrying…" : "Retry")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(isRetrying)
+            }
+        }
+        .padding(11)
+        .background(Color.gvRose.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.gvRose.opacity(0.32), lineWidth: 1)
+        )
+    }
+}
+
+/// Compact KPI tile used in the menu bar popover grid.
+struct MetricTile: View {
+    let title: String
+    let systemImage: String
+    let value: String
+    var unit: String? = nil
+    var subtitle: String? = nil
+    var tint: Color = .gvSky
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Text(title.uppercased())
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(1)
+                Spacer(minLength: 3)
+                Image(systemName: systemImage)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(.system(size: 23, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.gvText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                if let unit {
+                    Text(unit)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.gvMuted)
+                        .lineLimit(1)
+                }
+            }
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(Color.gvSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Menu bar popover
+
+struct MenuBarView: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
+    @State private var showSettings = false
+
+    private let tileColumns = [
+        GridItem(.flexible(), spacing: 9),
+        GridItem(.flexible(), spacing: 9)
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+
+            if let error = store.errorMessage {
+                OfflineBanner(
+                    title: store.isOffline ? "Backend offline" : "Last action failed",
+                    message: error,
+                    isRetrying: store.isLoading,
+                    onRetry: { Task { await store.refreshAll() } }
+                )
+            }
+
+            if store.garminNeedsConnection {
+                GarminConnectBanner(
+                    title: "Garmin not connected",
+                    message: "Connect your Garmin account to sync real data.",
+                    actionTitle: "Connect"
+                ) {
+                    store.promptGarminLogin(reason: nil)
+                }
+            }
+
+            if store.isLoading && store.today == nil && store.health == nil {
+                loadingState
+            } else {
+                vitalsGrid
+                secondaryStatsRow
+                readinessStrip
+
+                if let status = store.statusMessage, store.errorMessage == nil {
+                    Label(status, systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.gvGreen)
+                        .lineLimit(1)
+                }
+
+                actionGrid
+            }
+
+            footerRow
+        }
+        .padding(16)
+        .frame(width: 340)
+        .background(Color.gvBackground)
+        .preferredColorScheme(.dark)
+        .task {
+            store.startAutoRefresh()
+            await store.refreshIfStale()
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+                .environmentObject(store)
+        }
+        .sheet(
+            isPresented: $store.showGarminLogin,
+            onDismiss: { store.garminLoginSheetDismissed() }
+        ) {
+            GarminLoginView()
+                .environmentObject(store)
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "heart.text.square.fill")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(Color.gvGreen)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Garmin Vitals")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color.gvText)
+                Text(subtitleText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            if let health = store.health {
+                StatusPill(
+                    text: health.demoMode ? "DEMO" : "LIVE",
+                    tint: health.demoMode ? .gvAmber : .gvGreen
+                )
+            } else if let error = store.errorMessage, error.contains("Invalid backend URL") {
+                StatusPill(text: "CONFIG", tint: .gvRose)
+            }
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.gvMuted)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Backend settings")
+        }
+    }
+
+    private var subtitleText: String {
+        guard let health = store.health else { return "Waiting for backend…" }
+        let syncText = health.lastSync.map { "Synced \(Format.relative(from: $0))" } ?? "Not synced yet"
+        return "\(syncText) · \(health.llmProvider)"
+    }
+
+    private var loadingState: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text("Loading today's vitals…")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.gvMuted)
+        }
+        .frame(maxWidth: .infinity, minHeight: 150)
+    }
+
+    // MARK: Vitals
+
+    private var vitalsGrid: some View {
+        let v = store.today?.vitals
+        let hrv = v?.hrvLastNightAvg
+        let hrvDigits: Int = {
+            guard let hrv else { return 0 }
+            return abs(hrv.rounded() - hrv) > 0.05 ? 1 : 0
+        }()
+        let batteryTint: Color = {
+            guard let level = v?.bodyBatteryCurrent else { return .gvMuted }
+            return level >= 70 ? .gvGreen : (level >= 45 ? .gvAmber : .gvRose)
+        }()
+        let hrvStatus = (v?.hrvStatus ?? "").capitalized
+        let hrvSubtitle: String = {
+            guard let v, v.hrvLastNightAvg != nil else { return "No data" }
+            return hrvStatus.isEmpty ? "No status" : hrvStatus
+        }()
+        let sleepSubtitle: String = {
+            guard let v, let seconds = v.sleepDurationSec, seconds > 0 else { return "No data" }
+            return Format.hoursMinutes(fromSeconds: seconds)
+        }()
+        let batterySubtitle: String = {
+            guard let v, let high = v.bodyBatteryHigh, let low = v.bodyBatteryLow else { return "No data" }
+            return "High \(high) · Low \(low)"
+        }()
+        let stressSubtitle: String = {
+            guard let v, let peak = v.stressMax else { return "No data" }
+            return "Peak \(peak)"
+        }()
+
+        return LazyVGrid(columns: tileColumns, spacing: 9) {
+            MetricTile(
+                title: "Body Battery",
+                systemImage: "battery.75percent",
+                value: Format.intText(v?.bodyBatteryCurrent),
+                unit: v?.bodyBatteryCurrent == nil ? nil : "/100",
+                subtitle: batterySubtitle,
+                tint: batteryTint
+            )
+            MetricTile(
+                title: "Sleep Score",
+                systemImage: "moon.stars.fill",
+                value: Format.intText(v?.sleepScore),
+                unit: v?.sleepScore == nil ? nil : "/100",
+                subtitle: sleepSubtitle,
+                tint: .gvIndigo
+            )
+            MetricTile(
+                title: "HRV",
+                systemImage: "heart.fill",
+                value: Format.doubleText(hrv, digits: hrvDigits),
+                unit: hrv == nil ? nil : "ms",
+                subtitle: hrvSubtitle,
+                tint: .gvRose
+            )
+            MetricTile(
+                title: "Stress",
+                systemImage: "bolt.fill",
+                value: Format.intText(v?.stressAvg),
+                unit: v?.stressAvg == nil ? nil : "avg",
+                subtitle: stressSubtitle,
+                tint: .gvAmber
+            )
+        }
+    }
+
+    private var secondaryStatsRow: some View {
+        let v = store.today?.vitals
+        return HStack(spacing: 9) {
+            inlineStat(
+                title: "Resting HR",
+                value: v?.restingHr.map { "\($0) bpm" } ?? "—",
+                icon: "waveform.path.ecg",
+                tint: .gvRose
+            )
+            inlineStat(
+                title: "Steps",
+                value: v?.steps.map { $0.formatted() } ?? "—",
+                icon: "figure.walk",
+                tint: .gvSky
+            )
+        }
+    }
+
+    private func inlineStat(title: String, value: String, icon: String, tint: Color) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 24, height: 24)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title.uppercased())
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(0.7)
+                    .foregroundStyle(Color.gvMuted)
+                Text(value)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.gvText)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.gvSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
+    }
+
+    // MARK: AI readiness strip
+
+    private var readinessStrip: some View {
+        let evaluation = store.latestEvaluation
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.gvGreen)
+                Text("AI READINESS")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.9)
+                    .foregroundStyle(Color.gvMuted)
+                Spacer(minLength: 4)
+                if let evaluation {
+                    ReadinessBadge(label: evaluation.readinessLabel ?? "Steady")
+                } else {
+                    Text("Not run yet")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+
+            if let evaluation {
+                Text(evaluation.summary ?? "")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.gvText.opacity(0.92))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let provider = evaluation.provider, let model = evaluation.model {
+                    Text("\(provider) · \(model) · \(Format.relative(from: evaluation.createdAt))")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color.gvMuted)
+                        .lineLimit(1)
+                }
+            } else {
+                Text("Tap Evaluate to turn your last \(store.rangeDays) days into a readiness label and quick recommendations.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color.gvGreen.opacity(0.14), Color.gvSky.opacity(0.07)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.gvGreen.opacity(0.24), lineWidth: 1)
+        )
+    }
+
+    // MARK: Actions
+
+    private var actionGrid: some View {
+        let columns = [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8)
+        ]
+        return LazyVGrid(columns: columns, spacing: 8) {
+            actionButton(
+                title: store.isSyncing ? "Syncing…" : "Sync",
+                icon: "arrow.clockwise",
+                tint: .gvSky,
+                busy: store.isSyncing,
+                disabled: store.isSyncing
+            ) {
+                Task { await store.sync() }
+            }
+            actionButton(
+                title: store.isEvaluating ? "Evaluating…" : "Evaluate",
+                icon: "sparkles",
+                tint: .gvGreen,
+                busy: store.isEvaluating,
+                disabled: store.isEvaluating
+            ) {
+                Task { await store.evaluate() }
+            }
+            actionButton(title: "Open Dashboard", icon: "macwindow", tint: .gvSky) {
+                openWindow(id: "dashboard")
+                NSApp.activate()
+                dismiss()
+            }
+            actionButton(title: "Open Web UI", icon: "globe", tint: .gvSky) {
+                NSWorkspace.shared.open(store.webURL)
+                dismiss()
+            }
+        }
+    }
+
+    private func actionButton(
+        title: String,
+        icon: String,
+        tint: Color,
+        busy: Bool = false,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if busy {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(tint)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(disabled ? Color.gvMuted : tint)
+                }
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(disabled ? Color.gvMuted : Color.gvText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 30)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(tint.opacity(disabled ? 0.05 : 0.12))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(tint.opacity(disabled ? 0.12 : 0.28), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private var footerRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                NSApp.terminate(nil)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "power")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("Quit")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(Color.gvMuted)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("q", modifiers: .command)
+
+            Spacer()
+
+            Button {
+                store.promptGarminLogin(reason: nil)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: store.health?.hasGarminTokens == true ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(store.health?.hasGarminTokens == true ? "Garmin" : "Connect Garmin")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(Color.gvMuted)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Garmin account — connect or reconnect")
+
+            Text(store.baseURLString.replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: ""))
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(Color.gvMuted.opacity(0.75))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.top, 1)
+    }
+}
+
+// MARK: - Settings sheet
+
+struct SettingsView: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var urlText = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Backend Settings")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Color.gvText)
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("SERVER URL")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color.gvMuted)
+                TextField("http://127.0.0.1:8000", text: $urlText)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(apply)
+                Text("Defaults to http://127.0.0.1:8000. Point this at another Mac or Tailscale host if the backend runs elsewhere. Saving refreshes the app immediately.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.gvMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Button("Reset to Default") {
+                    urlText = AppStore.defaultBaseURL
+                }
+                Spacer()
+                Button("Save & Retry", action: apply)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.gvGreen)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .background(Color.gvBackground)
+        .preferredColorScheme(.dark)
+        .onAppear { urlText = store.baseURLString }
+    }
+
+    private func apply() {
+        store.applyBaseURL(urlText)
+        dismiss()
+    }
+}

@@ -1,0 +1,25 @@
+# Secrets & local configuration
+.env
+
+# Local SQLite databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+data/
+
+# Garmin cached OAuth/session tokens
+.garmin_tokens/
+
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Swift Package Manager
+macos-app/.build/
+macos-app/.swiftpm/
+macos-app/build/
+
+# macOS
+.DS_Store
