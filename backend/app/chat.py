@@ -607,6 +607,54 @@ def complete_chat(messages: Any, days: int = 14, session_id: str | None = None) 
     }
 
 
+def complete_text(system_prompt: str, user_prompt: str, *, timeout: float = 120.0) -> tuple[str, str]:
+    """One-shot non-streaming completion used by the AI Recovery Brief evaluator.
+
+    Returns ``(text, model)``. Raises ChatError when the Go key isn't configured
+    or the upstream request fails.
+    """
+    cfg = effective_config()
+    if not cfg["api_key"]:
+        raise ChatError(
+            "Connect OpenCode Go to use AI features. Add your OpenCode Go API key in the app.",
+            400,
+        )
+    session = _normalize_session_id(None)
+    payload = {
+        "model": cfg["model"],
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "stream": False,
+    }
+    url = f"{cfg['base_url']}/openai/v1/chat/completions"
+    try:
+        with _client(httpx.Timeout(timeout, connect=10.0)) as client:
+            response = client.post(url, json=payload, headers=_headers(cfg["api_key"], session))
+    except httpx.TimeoutException as exc:
+        raise ChatError("OpenCode Go took too long to respond. Try again.", 504) from exc
+    except httpx.HTTPError as exc:
+        raise ChatError(f"Could not reach OpenCode Go: {exc}", 502) from exc
+
+    if response.status_code >= 400:
+        raise _map_upstream_error(response.status_code, _error_text_from_response(response))
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise ChatError("OpenCode Go returned a non-JSON response.", 502) from exc
+    choices = data.get("choices") if isinstance(data, dict) else None
+    message = (
+        choices[0].get("message")
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict)
+        else {}
+    )
+    content = message.get("content") if isinstance(message, dict) else ""
+    if not isinstance(content, str) or not content.strip():
+        raise ChatError("OpenCode Go returned an empty reply. Try again.", 502)
+    return content.strip(), str((data.get("model") if isinstance(data, dict) else None) or cfg["model"])
+
+
 def _sse(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
 

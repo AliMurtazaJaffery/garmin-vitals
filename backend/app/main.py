@@ -221,7 +221,7 @@ def evaluate(req: EvaluateRequest) -> dict:
     try:
         return evaluator.evaluate_vitals(req.days)
     except evaluator.EvaluatorError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @app.get("/api/evaluations/latest")

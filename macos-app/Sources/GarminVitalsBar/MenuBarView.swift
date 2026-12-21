@@ -304,6 +304,10 @@ struct MenuBarView: View {
             GarminLoginView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.showOpenCodeGoSheet) {
+            OpenCodeGoSheet()
+                .environmentObject(store)
+        }
     }
 
     // MARK: Header
@@ -512,6 +516,18 @@ struct MenuBarView: View {
                         .foregroundStyle(Color.gvMuted)
                         .lineLimit(1)
                 }
+            } else if store.aiNeedsOpenCodeKey {
+                Text("Connect OpenCode Go to generate your readiness brief and quick recommendations.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.gvMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Connect OpenCode Go") {
+                    store.showOpenCodeGoSheet = true
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.gvGreen)
+                .foregroundStyle(Color.gvInk)
+                .controlSize(.mini)
             } else {
                 Text("Tap Evaluate to turn your last \(store.rangeDays) days into a readiness label and quick recommendations.")
                     .font(.system(size: 11.5))

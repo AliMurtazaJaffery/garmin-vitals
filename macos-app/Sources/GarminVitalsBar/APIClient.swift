@@ -391,6 +391,16 @@ final class AppStore: ObservableObject {
 
     var chatConfigured: Bool { chatStatus?.configured == true }
 
+    /// True when the evaluator is configured to use OpenCode Go (the default).
+    var evaluatorUsesOpenCodeGo: Bool {
+        (health?.llmProvider ?? "opencode-go").lowercased() == "opencode-go"
+    }
+
+    /// True when AI briefs need an OpenCode Go key and none is connected yet.
+    var aiNeedsOpenCodeKey: Bool {
+        evaluatorUsesOpenCodeGo && chatStatusLoaded && chatStatus != nil && !chatConfigured
+    }
+
     var chatModelDisplayName: String {
         let id = chatStatus?.model ?? chatStatus?.defaultModel ?? "deepseek-v4.1-flash"
         if let match = chatModels.first(where: { $0.id == id }) { return match.name }
@@ -476,6 +486,9 @@ final class AppStore: ObservableObject {
             self.latestEvaluation = today.evaluation
             self.errorMessage = nil
             self.lastRefresh = Date()
+            if !chatStatusLoaded {
+                Task { await self.loadChatStatus() }
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -579,6 +592,14 @@ final class AppStore: ObservableObject {
 
     func evaluate() async {
         guard !isEvaluating else { return }
+        if evaluatorUsesOpenCodeGo && !chatConfigured {
+            if !chatStatusLoaded { await loadChatStatus() }
+            if !chatConfigured {
+                errorMessage = nil
+                showOpenCodeGoSheet = true
+                return
+            }
+        }
         isEvaluating = true
         defer { isEvaluating = false }
         do {
@@ -586,9 +607,19 @@ final class AppStore: ObservableObject {
             latestEvaluation = evaluation
             today?.evaluation = evaluation
             errorMessage = nil
+            chatError = nil
             statusMessage = "AI brief ready · \(evaluation.readinessLabel ?? "Steady")"
         } catch is CancellationError {
             return
+        } catch let error as APIError {
+            if evaluatorUsesOpenCodeGo, case .server(let status, let message) = error,
+               [400, 401, 402, 403, 429].contains(status) {
+                errorMessage = nil
+                chatError = message
+                showOpenCodeGoSheet = true
+            } else {
+                errorMessage = error.errorDescription ?? error.localizedDescription
+            }
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

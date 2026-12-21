@@ -82,6 +82,10 @@ struct DashboardView: View {
             GarminLoginView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.showOpenCodeGoSheet) {
+            OpenCodeGoSheet()
+                .environmentObject(store)
+        }
     }
 
     // MARK: Header
@@ -285,7 +289,12 @@ struct DashboardView: View {
 
     private var evaluationSection: some View {
         let evaluation = store.latestEvaluation
+        let aiChecking = store.evaluatorUsesOpenCodeGo && !store.chatStatusLoaded
+        let needsKey = store.aiNeedsOpenCodeKey
         let trailing: String = {
+            if needsKey { return "OpenCode Go" }
+            if aiChecking { return "" }
+            guard !store.evaluatorUsesOpenCodeGo || store.chatConfigured else { return "" }
             guard let evaluation else { return "" }
             let provider = evaluation.provider ?? "—"
             let model = evaluation.model ?? "—"
@@ -294,7 +303,51 @@ struct DashboardView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             sectionHeader("AI Recovery Brief", trailing: trailing)
-            if let evaluation {
+            if aiChecking {
+                HStack(spacing: 9) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Checking OpenCode Go connection…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.gvMuted)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .gvCard()
+            } else if needsKey {
+                HStack(alignment: .top, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Color.gvGreen.opacity(0.13))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "key.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.gvGreen)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Connect OpenCode Go for AI briefs")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.gvText)
+                        Text("The AI Recovery Brief is written by your OpenCode Go model. Add your API key once, then press Evaluate.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.gvMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button {
+                            store.showOpenCodeGoSheet = true
+                        } label: {
+                            Label("Add OpenCode Go key", systemImage: "key.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.gvGreen)
+                        .foregroundStyle(Color.gvInk)
+                        .controlSize(.small)
+                        .padding(.top, 3)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .gvCard(padding: 16, cornerRadius: 18)
+            } else if let evaluation {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .center, spacing: 10) {
                         ReadinessBadge(label: evaluation.readinessLabel ?? "Steady", large: true)
@@ -358,7 +411,7 @@ struct DashboardView: View {
                         Text("No AI brief yet")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Color.gvText)
-                        Text("Hit Evaluate to analyze your last \(store.rangeDays) days with \(store.health?.llmProvider ?? "the configured provider").")
+                        Text("Hit Evaluate to analyze your last \(store.rangeDays) days with your AI model.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(Color.gvMuted)
                     }

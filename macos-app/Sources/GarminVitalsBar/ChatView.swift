@@ -34,10 +34,6 @@ struct AskAIChatView: View {
             try? await Task.sleep(for: .milliseconds(260))
             inputFocused = true
         }
-        .sheet(isPresented: $store.showOpenCodeGoSheet) {
-            OpenCodeGoSheet()
-                .environmentObject(store)
-        }
     }
 
     // MARK: Header
@@ -180,7 +176,7 @@ struct AskAIChatView: View {
                 Text("Ask your dashboard anything")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.gvText)
-                Text("Connect OpenCode Go to chat about your sleep, HRV, training and recovery. It uses your OpenCode Go subscription — no Ollama or extra billing.")
+                Text("Connect OpenCode Go to chat about your sleep, HRV, training and recovery, and to generate AI recovery briefs. It uses your OpenCode Go subscription — no Ollama or extra billing.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.gvMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -534,7 +530,7 @@ struct OpenCodeGoSheet: View {
                 Text("Connect OpenCode Go")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(Color.gvText)
-                Text("Chat with your Garmin data using your OpenCode Go subscription.")
+                Text("Used for Ask Garmin Vitals chat and the AI Recovery Brief.")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.gvMuted)
             }
@@ -784,7 +780,7 @@ struct OpenCodeGoSheet: View {
     }
 
     private var footerNote: some View {
-        Text("Your key is saved only on this Mac in a private git-ignored file (mode 600) and is never returned by the API or committed to git. Each question sends a compact snapshot of your recent Garmin data to OpenCode Go; usage draws from your Go plan.")
+        Text("Your key is saved only on this Mac in a private git-ignored file (mode 600) and is never returned by the API or committed to git. Chat questions and AI recovery briefs send a compact snapshot of your recent Garmin data to OpenCode Go; usage draws from your Go plan.")
             .font(.system(size: 10))
             .foregroundStyle(Color.gvMuted)
             .fixedSize(horizontal: false, vertical: true)

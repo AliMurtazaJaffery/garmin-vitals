@@ -210,7 +210,7 @@ def sync_data(days: int = 14) -> dict[str, Any]:
 def run_evaluation(days: int = 7) -> dict[str, Any]:
     """Run the backend's configured AI evaluator over the last `days` (1-90), save it, and return {ok, evaluation}.
 
-    Uses LLM_PROVIDER from the repo-root .env (mock/ollama/gemini/openai/anthropic).
+    Uses LLM_PROVIDER from the repo-root .env (opencode-go/ollama/gemini/openai/anthropic).
     Note: this uses the backend's configured provider, not the MCP client's model — for analysis with the
     OpenCode model itself, read the data with get_overview/get_history/get_activities/get_notes instead.
     """

@@ -1125,7 +1125,7 @@
       if (state.today) state.today.evaluation = evaluation;
       renderEvaluation();
       updateButtons();
-      showToast(`AI brief ready — ${evaluation.readiness_label || 'Steady'} (${evaluation.provider || 'mock'})`);
+      showToast(`AI brief ready — ${evaluation.readiness_label || 'Steady'} (${evaluation.provider || 'AI'})`);
       const card = $('#ai-card');
       if (card && typeof card.scrollIntoView === 'function') {
         card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
