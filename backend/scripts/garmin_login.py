@@ -86,7 +86,8 @@ def main() -> int:
     remember_account_email(email)
 
     print(f"\n✓ Logged in. Garmin tokens saved to: {token_dir}")
-    print("  Next: set DEMO_MODE=false in .env, restart the backend, then use Sync.")
+    print("  Next: if the backend is already running, restart it (it reads .env at startup),")
+    print("  then click Sync in Garmin Vitals. You can also connect from the app directly.")
     print(f"  .env lives at: {REPO_ROOT / '.env'}")
     return 0
 

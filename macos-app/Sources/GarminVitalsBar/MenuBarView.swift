@@ -322,11 +322,8 @@ struct MenuBarView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
-            if let health = store.health {
-                StatusPill(
-                    text: health.demoMode ? "DEMO" : "LIVE",
-                    tint: health.demoMode ? .gvAmber : .gvGreen
-                )
+            if store.health != nil {
+                StatusPill(text: "LIVE", tint: .gvGreen)
             } else if let error = store.errorMessage, error.contains("Invalid backend URL") {
                 StatusPill(text: "CONFIG", tint: .gvRose)
             }

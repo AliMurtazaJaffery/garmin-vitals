@@ -82,11 +82,8 @@ struct DashboardView: View {
                     Text("Garmin Vitals")
                         .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(Color.gvText)
-                    if let health = store.health {
-                        StatusPill(
-                            text: health.demoMode ? "DEMO" : "LIVE",
-                            tint: health.demoMode ? .gvAmber : .gvGreen
-                        )
+                    if store.health != nil {
+                        StatusPill(text: "LIVE", tint: .gvGreen)
                     }
                 }
                 Text(headerSubtitle)
@@ -263,7 +260,7 @@ struct DashboardView: View {
                     )
                 }
             } else {
-                Text("No vitals yet — hit Sync to load data (demo mode seeds 30 days instantly).")
+                Text("No vitals yet — connect your Garmin account and hit Sync to pull your data.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.gvMuted)
                     .frame(maxWidth: .infinity, alignment: .center)

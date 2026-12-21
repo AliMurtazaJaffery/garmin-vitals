@@ -513,20 +513,3 @@ def get_last_sync() -> str | None:
             """
         ).fetchone()
     return row["ts"] if row and row["ts"] else None
-
-
-def delete_mock_rows() -> dict[str, int]:
-    """Remove demo rows created by mock_data (``raw_json`` has ``"source":"mock"``).
-
-    Called by live sync once Garmin authentication succeeds so old demo data
-    never gets mixed with real readings.
-    """
-    mock_like = '%"source":"mock"%'
-    with connection() as conn:
-        vitals = conn.execute(
-            "DELETE FROM daily_vitals WHERE raw_json LIKE ?", (mock_like,)
-        ).rowcount
-        activities = conn.execute(
-            "DELETE FROM activities WHERE raw_json LIKE ?", (mock_like,)
-        ).rowcount
-    return {"daily_vitals": vitals, "activities": activities}

@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import db, evaluator, garmin_auth, garmin_sync, mock_data
+from . import db, evaluator, garmin_auth, garmin_sync
 from .config import get_settings
 
 logger = logging.getLogger("garmin_vitals")
@@ -28,7 +28,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 
 # ---------------------------------------------------------------------------
-# Lifespan: schema creation + demo seeding
+# Lifespan: schema creation
 # ---------------------------------------------------------------------------
 
 
@@ -36,18 +36,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 async def lifespan(app: FastAPI):
     settings = get_settings()
     db.init_db()
-    if settings.demo_mode:
-        try:
-            counts = mock_data.ensure_mock_data()
-            logger.info(
-                "DEMO_MODE enabled — seeded %s vitals days and %s activities",
-                counts["synced_days"],
-                counts["synced_activities"],
-            )
-        except Exception:  # pragma: no cover - never block startup on demo seeding
-            logger.exception("Failed to seed demo data")
-    else:
-        logger.info("LIVE mode — database: %s", settings.db_path)
+    logger.info(
+        "Garmin Vitals API ready — database: %s · LLM provider: %s",
+        settings.db_path,
+        settings.llm_provider,
+    )
     yield
 
 
@@ -134,7 +127,6 @@ def health() -> dict:
     settings = get_settings()
     return {
         "status": "ok",
-        "demo_mode": settings.demo_mode,
         "last_sync": db.get_last_sync(),
         "llm_provider": settings.llm_provider,
         "has_garmin_tokens": garmin_sync.has_garmin_tokens(),
@@ -195,7 +187,7 @@ def garmin_login_mfa(req: GarminMfaRequest) -> dict:
 
 @app.post("/api/sync")
 def sync(days: int = Query(default=14, ge=1, le=90)) -> dict:
-    """Demo mode: ensure mock data exists. Live mode: fetch Garmin Connect data.
+    """Fetch the last `days` from Garmin Connect using cached tokens.
 
     Returns 401 when Garmin tokens are missing/expired so the app can prompt
     the user to reconnect in the UI.

@@ -256,12 +256,10 @@ final class AppStore: ObservableObject {
         URL(string: baseURLString) ?? URL(string: Self.defaultBaseURL)!
     }
 
-    var demoMode: Bool { health?.demoMode ?? false }
-
-    /// True when we're in live mode but no Garmin tokens are stored yet.
+    /// True when no Garmin tokens are stored yet.
     var garminNeedsConnection: Bool {
         guard let health else { return false }
-        return !health.demoMode && !health.hasGarminTokens
+        return !health.hasGarminTokens
     }
 
     var garminAccountEmail: String? { garminStatus?.email }

@@ -27,7 +27,6 @@ garmin-vitals/
 │   │   ├── db.py            # SQLite schema & CRUD helpers
 │   │   ├── garmin_sync.py   # garminconnect token cache + data sync
 │   │   ├── garmin_auth.py   # UI sign-in / MFA flow (tokens saved to .garmin_tokens)
-│   │   ├── mock_data.py     # Deterministic 30-day demo data generator
 │   │   ├── evaluator.py     # Pluggable LLM evaluation (Ollama / Gemini / OpenAI / Anthropic / mock)
 │   │   └── mcp_server.py    # MCP stdio server — exposes the data/tools to OpenCode
 │   └── scripts/
@@ -70,17 +69,17 @@ At runtime the backend also creates (all git-ignored):
 
 ---
 
-## Quick start — Demo Mode (fastest first run)
+## Quick start
 
-Demo mode needs **no Garmin login and no LLM**: the backend seeds 30 days of deterministic mock vitals + 12 activities on startup, and `LLM_PROVIDER=mock` produces a grounded AI brief from real DB averages.
+Garmin Vitals shows your real Garmin Connect data — there is no mock-health-data mode. Connect your Garmin account once (from the macOS app's sign-in sheet, or the optional CLI), then Sync. For the AI brief, `LLM_PROVIDER=mock` gives instant, deterministic, offline evaluations computed from your real numbers — no Ollama needed.
 
 ```bash
 # 1. Go to the project root (the folder containing backend/, web/, macos-app/)
 cd garmin-vitals
 
-# 2. Create your local config (DEMO_MODE=true is already the default)
+# 2. Create your local config
 cp .env.example .env
-# For instant offline AI briefs, switch the evaluator to the deterministic mock provider:
+# For instant offline AI briefs, use the deterministic mock LLM:
 sed -i '' 's/^LLM_PROVIDER=.*/LLM_PROVIDER=mock/' .env
 # (skip the sed line if you already have Ollama running with llama3.2)
 
@@ -96,13 +95,15 @@ uvicorn app.main:app --reload
 
 Open <http://127.0.0.1:8000/> in your browser.
 
-Now the UI shows:
+5. **Connect your Garmin account and sync.** The easiest way is the macOS menu bar app (below): click **Connect Garmin**, enter your Garmin email/password (and MFA code if asked), then click **Sync**. Or use the CLI login in [Connecting Garmin](#connecting-garmin), then `curl -X POST "http://127.0.0.1:8000/api/sync?days=14"`. Until you sync, the dashboard simply shows empty states ("No vitals yet").
 
-- **Top bar** — `DEMO` status pill, last-synced time, `7D | 14D | 30D` range selector, **Sync**, **Evaluate**
+Once connected, the UI shows:
+
+- **Top bar** — `LIVE` status pill, last-synced time, `7D | 14D | 30D` range selector, **Sync**, **Evaluate**
 - **Today KPI grid** — Body Battery, Sleep Score (+ Deep/REM/Light bar), HRV (+ status badge), Resting HR (+ 7-day delta), Stress, Steps, Training Readiness / VO2 Max, Calories
-- **AI Recovery Brief** — readiness badge (`Push` / `Steady` / `Recover`), summary, Observations, Recommendations, provider/model + timestamp
+- **AI Recovery Brief** — readiness badge (`Push` / `Steady` / `Recover`), summary, Observations, Recommendations, provider/model + timestamp (the `mock` LLM provider works offline from your real averages)
 - **Trends** — Chart.js line charts for HRV & Resting HR and Body Battery / Stress, plus stacked sleep-stage bars
-- **Recent Activities** — 12 mock runs, walks, rides and strength sessions with distance, duration, pace and avg HR
+- **Recent Activities** — your synced Garmin runs, walks, rides and strength sessions with distance, duration, pace and avg HR
 - **Quick Note** — one-line input + mood/energy pills (1–5) posting to `POST /api/notes`
 
 The macOS menu bar app works against the same server (see below). The dashboard auto-refreshes every 60 seconds and on every button press.
@@ -124,7 +125,7 @@ swift run
 - Click it to open the 340 pt popover: 2×2 KPI grid (Body Battery, Sleep Score, HRV, Stress) + Resting HR & Steps row, mini AI readiness strip, and buttons: **Sync**, **Evaluate**, **Open Dashboard**, **Open Web UI**, **Quit**.
 - **Open Dashboard** opens the full window (min 760×540) with range picker (7D/14D/30D), KPI cards, Swift Charts (HRV & Resting HR, Body Battery & Stress, stacked Sleep Stages), the AI brief, recent activities, and a quick-note composer.
 - The gear icon opens a **Settings sheet** where you can change the backend URL (default `http://127.0.0.1:8000`). The URL is persisted in `UserDefaults`.
-- **Garmin account, entirely in the UI:** the footer's **Garmin / Connect Garmin** button (and the person icon in the dashboard) opens a sign-in sheet for your Garmin email + password, followed by a verification-code step when Garmin asks for MFA. If **Sync** fails because the token expired, the sheet opens automatically and retries the sync after you sign in. No Terminal or CLI login is ever required. When `.env` has `DEMO_MODE=false` and no token is saved, a "Garmin not connected" banner offers **Connect**.
+- **Garmin account, entirely in the UI:** the footer's **Garmin / Connect Garmin** button (and the person icon in the dashboard) opens a sign-in sheet for your Garmin email + password, followed by a verification-code step when Garmin asks for MFA. If **Sync** fails because the token expired, the sheet opens automatically and retries the sync after you sign in. No Terminal or CLI login is ever required. When no token is saved, a "Garmin not connected" banner offers **Connect**.
 - The app auto-refreshes every **5 minutes** in the background via a `Task` timer, and refreshes when the popover opens if data is stale.
 - If the backend is not running, the app shows a friendly "Backend offline" banner with a **Retry** button instead of failing silently.
 
@@ -210,7 +211,7 @@ Opening `http://127.0.0.1:8000/` in a browser or launching the app manually stil
 
 ---
 
-## Switching to real Garmin data
+## Connecting Garmin
 
 This integration talks to **Garmin Connect** (the cloud), not to the watch over Bluetooth. Your watch syncs to the Garmin Connect app on your phone, Garmin Connect syncs to the cloud, and this backend pulls the cloud data with your Garmin account.
 
@@ -226,16 +227,16 @@ The Forerunner 170 records everything this dashboard displays: **HRV Status**, *
 
 ### Sync steps
 
-**Everyday path — no command line needed.** Set `DEMO_MODE=false` in `.env` once (and restart the backend), then use the app:
+**Everyday path — no command line needed:**
 
 1. Click the heart icon in the menu bar → **Connect Garmin** (footer or banner) or the person icon in the dashboard. If a token is missing/expired, **Sync** opens this sheet for you automatically.
 2. Enter your Garmin email + password. If Garmin asks for 2FA, the same sheet switches to a **Verification code** step (authenticator app, SMS or email).
-3. On success the sheet closes, tokens are saved to `.garmin_tokens/`, and (when triggered by Sync) the sync retries automatically. The first live sync also removes any old demo/mock rows so only real Garmin data remains.
-4. Click **Sync** anytime for fresh readings. `days` is 14 by default; a live sync takes roughly **a minute** for 14 days because each metric is fetched per day with polite pauses. Then click **Evaluate** or ask OpenCode for the analysis.
+3. On success the sheet closes, tokens are saved to `.garmin_tokens/`, and (when triggered by Sync) the sync retries automatically.
+4. Click **Sync** anytime for fresh readings. `days` is 14 by default; a sync takes roughly **a minute** for 14 days because each metric is fetched per day with polite pauses. Then click **Evaluate** or ask OpenCode for the analysis.
 
 No password is stored on disk — the backend only uses it for that sign-in request and saves Garmin session tokens (owner-only permissions, git-ignored). Your account email is remembered in `.garmin_tokens/email.txt` (non-secret) just to prefill the form next time. If tokens later expire, Sync returns `401`, and the app reopens the Garmin sheet asking you to reconnect.
 
-**Optional: initial setup or headless/CLI login.** You can instead put credentials in `.env` and run the CLI once:
+**Optional: headless/CLI login.** You can instead put credentials in `.env` and run the CLI once:
 
 ```bash
 cd backend
@@ -244,7 +245,7 @@ cd backend
 # ✓ Logged in. Garmin tokens saved to: .../.garmin_tokens
 ```
 
-Then set `DEMO_MODE=false` in `.env` and restart the backend:
+If the backend service is already running, restart it so it picks up any `.env` edits, then click Sync:
 
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.garminvitals.backend
@@ -266,15 +267,14 @@ curl -X POST "http://127.0.0.1:8000/api/sync?days=14"
 # {"synced_days":14,"synced_activities":5,"synced_at":"..."}
 ```
 
-How live sync works (`backend/app/garmin_sync.py`):
+How sync works (`backend/app/garmin_sync.py`):
 
 - Loads cached tokens with `Garmin().login(token_dir)` — passwords are never hardcoded or needed at runtime.
 - Fetches each metric independently (`get_stats`, `get_sleep_data`, `get_hrv_data`, `get_body_battery`, `get_stress_data`, `get_training_readiness`, `get_activities`), each wrapped in its own `try/except`. If your watch does not expose a field on a given day (e.g. training readiness before the HRV baseline, or SpO₂ if Pulse Ox is off), that column is `None` and the rest of the day still syncs. The UI hides or shows "—" gracefully for missing values.
 - Pauses `0.2s` between per-day requests to avoid rate limiting.
-- Removes mock-seeded rows once live authentication succeeds, so demo data never mixes with real readings.
 - If tokens are missing/expired, `POST /api/sync` returns **`401`** with a message telling the user to reconnect; the macOS app catches this and opens the Garmin sign-in sheet automatically.
 
-> Tip: to go back to demo data at any time, set `DEMO_MODE=true` and restart the backend. You can also delete `data/garmin_vitals.db*` to start fresh.
+> Tip: the database starts empty and only ever contains data pulled from your Garmin account. To start fresh, stop the backend and delete `data/garmin_vitals.db*`; tokens are separate in `.garmin_tokens/`.
 
 ---
 
@@ -382,17 +382,17 @@ The `mcp` Python package is in `backend/requirements.txt` (re-run `pip install -
 
 | Tool | What it does |
 | --- | --- |
-| `get_overview` | Compact snapshot: demo/live mode, LLM provider, row counts, latest vitals, latest evaluation. Start here. |
+| `get_overview` | Compact snapshot: LLM provider, Garmin connection, row counts, latest vitals, latest evaluation. Start here. |
 | `get_today` | Latest day's vitals + today's notes + latest evaluation (same as `GET /api/today`). |
 | `get_history` (`days`, optional `fields`) | Daily vitals, ascending by date (1–365 days). Pass `fields` to slim columns for context. |
 | `get_activities` (`limit`) | Recent activities with distance, pace, HR, calories, elevation. |
 | `get_notes` (`days`) | Recent notes with mood/energy/source/text. |
 | `get_latest_evaluation` / `list_evaluations` | Stored AI evaluations. |
 | `add_note` (`text`, `mood`, `energy`, `source`) | Save a note for today. |
-| `sync_data` (`days`) | Demo: reseed 30 mock days. Live: pull from Garmin Connect using cached tokens. |
+| `sync_data` (`days`) | Pull the latest `days` from Garmin Connect using cached tokens; returns `{ok: false, error}` if you need to reconnect in the app. |
 | `run_evaluation` (`days`) | Run the backend's configured `LLM_PROVIDER` evaluator and store it. |
 
-The server reads/writes the same SQLite DB as the FastAPI backend, so it works even while the backend restarts. `DEMO_MODE` / `LLM_PROVIDER` in `.env` still apply — in demo mode the numbers are deterministic mock data (the tools report `demo_mode`). Tools return structured JSON.
+The server reads/writes the same SQLite DB as the FastAPI backend, so it works even while the backend restarts. `LLM_PROVIDER` and other `.env` settings apply. Tools return structured JSON.
 
 ### Example prompts to OpenCode
 
@@ -414,14 +414,14 @@ All responses are JSON. The server binds to `127.0.0.1:8000` by default (`HOST`/
 | Method & Path | Purpose |
 | --- | --- |
 | `GET /` | Serves `web/index.html` (static assets at `/static/...`). |
-| `GET /api/health` | `{ status, demo_mode, last_sync, llm_provider, has_garmin_tokens }`. |
-| `GET /api/garmin/status` | `{ has_tokens, email, pending_login, demo_mode }` — non-secret account state for the sign-in sheet. |
+| `GET /api/health` | `{ status, last_sync, llm_provider, has_garmin_tokens }`. |
+| `GET /api/garmin/status` | `{ has_tokens, email, pending_login }` — non-secret account state for the sign-in sheet. |
 | `POST /api/garmin/login` | Body: `{ "email": "...", "password": "..." }`. Signs in to Garmin Connect from the UI. Returns `{ "status": "ok" }` (tokens saved) or `{ "status": "mfa_required", "login_id": "...", "message": "..." }`. Errors: 400 bad credentials/code, 429 rate-limited, 502 Garmin unreachable. |
 | `POST /api/garmin/login/mfa` | Body: `{ "login_id": "...", "code": "123456" }`. Completes an MFA sign-in and saves tokens. Returns `{ "status": "ok" }`; a wrong code returns 400 and keeps the pending session for retry (10-minute TTL). |
 | `GET /api/today` | `{ date, vitals, notes, evaluation }` — latest `daily_vitals` row + today's notes + latest evaluation. |
 | `GET /api/history?days=14` | Array of `daily_vitals` ordered ascending by date (7, 14, 30, 90 supported). |
 | `GET /api/activities?limit=20` | Recent activities ordered descending by `start_time`. |
-| `POST /api/sync?days=14` | Demo mode: ensures mock 30-day data exists. Live mode: removes leftover mock rows, fetches last `days` from Garmin Connect using cached tokens and upserts into SQLite. Returns `{ synced_days, synced_activities, synced_at }`. Returns **401** when the Garmin token is missing/expired so the app can prompt for sign-in. |
+| `POST /api/sync?days=14` | Fetches the last `days` from Garmin Connect using cached tokens and upserts them into SQLite. Returns `{ synced_days, synced_activities, synced_at }`. Returns **401** when the Garmin token is missing/expired so the app can prompt for sign-in. |
 | `POST /api/evaluate` | Body: `{ "days": 7 }`. Runs the configured LLM on vitals + up to 10 activities + notes, saves it in `evaluations`, and returns it. |
 | `GET /api/evaluations/latest` | Most recent evaluation row (with parsed `observations`/`recommendations` arrays), or `null`. |
 | `POST /api/notes` | Body: `{ "text": "...", "mood": 4, "energy": 3, "source": "iphone" }` (`mood`/`energy` optional 1–5). Inserts a note for today and returns it. |
@@ -437,7 +437,7 @@ curl http://127.0.0.1:8000/api/today
 curl "http://127.0.0.1:8000/api/history?days=14"
 curl "http://127.0.0.1:8000/api/activities?limit=20"
 
-# Sync (demo mode guarantees 30 mock days; live mode pulls from Garmin; 401 = reconnect needed)
+# Sync from Garmin Connect (401 = reconnect needed; connect via the app or /api/garmin/login)
 curl -X POST "http://127.0.0.1:8000/api/sync?days=14"
 
 # Garmin connection state / in-app sign-in endpoints
@@ -521,8 +521,7 @@ The Web UI is responsive and designed to work in mobile Safari.
 | `PORT` | `8000` | API + Web UI port. |
 | `DB_PATH` | `./data/garmin_vitals.db` | SQLite database path, resolved relative to the repo root. |
 | `GARMIN_TOKEN_DIR` | `./.garmin_tokens` | Where the cached Garmin session tokens live. |
-| `DEMO_MODE` | `true` | `true`: seed deterministic 30-day mock data and skip Garmin entirely. `false`: live Garmin sync using cached tokens. |
-| `GARMIN_EMAIL` / `GARMIN_PASSWORD` | empty | Optional; used only by `scripts/garmin_login.py` if you don't want to type them at the prompt. |
+| `GARMIN_EMAIL` / `GARMIN_PASSWORD` | empty | Optional; used only by `scripts/garmin_login.py` if you don't want to type them at the prompt. The in-app sign-in never stores them. |
 | `LLM_PROVIDER` | `ollama` | `ollama` \| `gemini` \| `openai` \| `anthropic` \| `mock`. |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | `http://127.0.0.1:11434` / `llama3.2` | Local Ollama settings. |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | empty / `gemini-2.5-flash` | Gemini settings. |
@@ -563,10 +562,10 @@ Dates are stored as `YYYY-MM-DD`; timestamps as UTC ISO-8601 (`2026-01-31T07:15:
 | Sign-in sheet says verification session expired | Pending MFA sessions last 10 minutes and are kept in memory; choose **Start over** and enter your password again. |
 | Forerunner 170: HRV Status or Training Readiness is empty | Normal for the first ~3 weeks of overnight wear while Garmin builds your HRV baseline. Keep wearing the watch overnight; everything else (sleep, Body Battery, stress, resting HR, steps, activities) syncs immediately. |
 | Live sync returns `synced_days: 0` | Token may be stale, or the watch hasn't uploaded. Click Sync again; if it returns 401, reconnect via the Garmin sheet (or `.venv/bin/python scripts/garmin_login.py`). Check backend logs — individual endpoints that your watch doesn't expose are skipped by design. Also confirm the watch synced to the Garmin Connect app/cloud first. |
-| "Garmin not connected" banner won't go away | Click **Connect** and finish sign-in; then Sync. If `.env` has `DEMO_MODE=false`, confirm the backend was restarted after the `.env` edit (`launchctl kickstart -k gui/$(id -u)/com.garminvitals.backend`). |
+| "Garmin not connected" banner won't go away | Click **Connect** and finish sign-in; then Sync. Confirm the backend is reachable (`curl http://127.0.0.1:8000/api/health`) and restart the menu bar app if needed: `launchctl kickstart -k gui/$(id -u)/com.garminvitals.menubar`. |
 | Charts area is blank in the Web UI | Chart.js loads from jsDelivr CDN. Offline, the dashboard shows a fallback message; KPI cards, AI brief, activities and notes still work. The macOS app uses native Swift Charts and works fully offline. |
 | Forerunner fields show "—" or a card is hidden | Normal when a metric (e.g. Training Readiness, VO2 Max, SpO2) is not reported for that day. The Training Readiness card only appears when readiness or VO2 Max has a value. |
-| Want a clean slate | Stop the server, delete `data/garmin_vitals.db*` (demo data re-seeds on next startup with `DEMO_MODE=true`). |
+| Want a clean slate | Stop the backend, delete `data/garmin_vitals.db*` (the app never generates mock health data — the DB stays empty until you Sync), then start it again. Delete `.garmin_tokens/` to disconnect Garmin or force the app to ask for sign-in again. |
 | iPhone can't connect | Ensure `.env` has `HOST=0.0.0.0`, restart the server, use the Mac's LAN/Tailscale IP (not `127.0.0.1`), and allow Python through the macOS firewall. |
 
 ---

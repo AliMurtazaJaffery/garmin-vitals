@@ -5,8 +5,7 @@ Exposes the local SQLite health data and actions as MCP tools so OpenCode
 model the client already uses — no separate Ollama/LLM setup needed for that.
 
 Reads/writes go straight to the same SQLite DB and backend modules as the
-FastAPI app. With DEMO_MODE=true the rows are deterministic mock data; the
-get_overview tool reports which mode is active.
+FastAPI app.
 
 Run from ``backend/``::
 
@@ -31,9 +30,8 @@ mcp = MCPServer(
     log_level="WARNING",
     instructions=(
         "Local Garmin Vitals health dashboard backed by SQLite. "
-        "Call get_overview first for a compact snapshot (mode, counts, latest vitals, latest evaluation), "
+        "Call get_overview first for a compact snapshot (counts, latest vitals, latest evaluation), "
         "then get_history / get_activities / get_notes / get_latest_evaluation / list_evaluations for detail. "
-        "When demo_mode is true the rows are deterministic mock data, not readings from a real watch. "
         "Actions available: add_note, sync_data, run_evaluation. "
         "This is recovery/energy information only — never diagnose medical conditions; "
         "for persistent concerning symptoms, suggest consulting a qualified clinician."
@@ -56,11 +54,11 @@ def _clamp_days(days: int | None, default: int = 14, maximum: int = 365) -> int:
 
 @mcp.tool()
 def get_overview() -> dict[str, Any]:
-    """Compact snapshot: demo mode, LLM provider, row counts, latest vitals, latest AI evaluation.
+    """Compact snapshot: LLM provider, Garmin connection, row counts, latest vitals, latest AI evaluation.
 
     Start here. Use get_today / get_history / get_activities / get_notes for details.
     """
-    # Re-read repo-root .env each call so live/demo switches apply without restarting OpenCode.
+    # Re-read repo-root .env each call so edits apply without restarting OpenCode.
     reload_settings()
     settings = get_settings()
     latest_vitals = db.get_latest_vitals()
@@ -84,7 +82,6 @@ def get_overview() -> dict[str, Any]:
         }
 
     return {
-        "demo_mode": settings.demo_mode,
         "llm_provider": settings.llm_provider,
         "last_sync": db.get_last_sync(),
         "has_garmin_tokens": garmin_sync.has_garmin_tokens(),
@@ -194,12 +191,13 @@ def add_note(text: str, mood: int | None = None, energy: int | None = None, sour
 
 @mcp.tool()
 def sync_data(days: int = 14) -> dict[str, Any]:
-    """Sync data now: in demo mode reseeds 30 deterministic mock days; in live mode pulls from Garmin Connect using cached tokens.
+    """Sync data now from Garmin Connect using cached tokens.
 
-    `days` is clamped to 1-90 (demo mode always ensures 30 days). Returns {ok, synced_days, synced_activities, synced_at}
-    or {ok: false, error} for auth/configuration problems.
+    `days` is clamped to 1-90. If Garmin needs a fresh sign-in, returns {ok: false, error: "..."}
+    telling the user to connect/reconnect in the Garmin Vitals app. On success returns
+    {ok: true, synced_days, synced_activities, synced_at}.
     """
-    # Pick up DEMO_MODE / Garmin credential edits from .env without restarting OpenCode.
+    # Pick up .env edits (e.g. GARMIN_TOKEN_DIR) without restarting OpenCode.
     reload_settings()
     try:
         result = garmin_sync.sync_garmin_data(max(1, min(int(days), 90)))

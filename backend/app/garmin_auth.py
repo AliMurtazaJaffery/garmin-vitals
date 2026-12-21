@@ -303,10 +303,8 @@ def remember_account_email(email: str) -> None:
 
 def auth_status() -> dict[str, Any]:
     """Non-secret status used by the app's Garmin account screen."""
-    settings = get_settings()
     return {
         "has_tokens": garmin_sync.has_garmin_tokens(),
         "email": load_account_email(),
         "pending_login": has_pending_login(),
-        "demo_mode": settings.demo_mode,
     }

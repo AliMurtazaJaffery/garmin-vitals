@@ -234,14 +234,10 @@
         pill.className = 'pill pill-muted';
         statusText.textContent = 'Offline';
         pill.title = 'Backend unreachable';
-      } else if (health.demo_mode) {
-        pill.className = 'pill pill-demo';
-        statusText.textContent = 'DEMO';
-        pill.title = 'DEMO_MODE=true — deterministic mock data, no Garmin login required';
       } else {
         pill.className = 'pill pill-live';
         statusText.textContent = 'LIVE';
-        pill.title = 'Live mode — data synced from Garmin Connect using cached tokens';
+        pill.title = 'Connected — data synced from Garmin Connect';
       }
     }
 

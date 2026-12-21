@@ -2,9 +2,7 @@
 
 Design notes
 ------------
-* In demo mode (``DEMO_MODE=true``) this module simply ensures the deterministic
-  30-day mock dataset exists and returns sync-style counts.
-* In live mode it loads cached OAuth/session tokens from ``GARMIN_TOKEN_DIR`` via
+* Loads cached OAuth/session tokens from ``GARMIN_TOKEN_DIR`` via
   ``Garmin().login(token_dir)`` — passwords are never hardcoded here.
 * Every Garmin endpoint call is wrapped individually so a Forerunner model that
   doesn't expose a field (e.g. training readiness or SpO2) yields ``None`` for
@@ -21,7 +19,7 @@ import time
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from . import db, mock_data
+from . import db
 from .config import get_settings
 
 logger = logging.getLogger("garmin_vitals.sync")
@@ -301,12 +299,8 @@ def _map_activity(act: Any, synced_at: str) -> dict[str, Any] | None:
 
 
 def sync_garmin_data(days: int = 14) -> dict[str, Any]:
-    """Sync the last ``days`` days from Garmin Connect (or ensure demo data)."""
+    """Sync the last ``days`` days from Garmin Connect using cached tokens."""
     settings = get_settings()
-
-    if settings.demo_mode:
-        # Demo mode ignores the requested window and guarantees a full 30-day set.
-        return mock_data.ensure_mock_data()
 
     days = max(1, min(int(days), 90))
     token_dir = settings.garmin_token_dir
@@ -327,15 +321,6 @@ def sync_garmin_data(days: int = 14) -> dict[str, Any]:
             "Open Garmin Vitals and click Reconnect Garmin to sign in again. "
             f"Details: {detail}"
         ) from exc
-
-    # Garmin login succeeded: drop any stale mock demo rows so real data is clean.
-    removed_mock = db.delete_mock_rows()
-    if removed_mock["daily_vitals"] or removed_mock["activities"]:
-        logger.info(
-            "Removed %s mock vitals days and %s mock activities before live sync",
-            removed_mock["daily_vitals"],
-            removed_mock["activities"],
-        )
 
     synced_at = db.now_iso()
     end_day = date.today()

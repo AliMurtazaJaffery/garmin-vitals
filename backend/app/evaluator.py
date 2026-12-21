@@ -419,7 +419,7 @@ def _mock_evaluation(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
                 "readiness_label": "Steady",
                 "summary": (
                     f"No daily vitals are stored for the last {days} days yet. "
-                    "Tap Sync to pull data (or keep DEMO_MODE=true), then run the evaluation again."
+                    "Run a Sync to pull data from Garmin Connect (or connect your Garmin account in the app), then run the evaluation again."
                 ),
                 "observations": ["No vitals rows were found in the selected range."],
                 "recommendations": [

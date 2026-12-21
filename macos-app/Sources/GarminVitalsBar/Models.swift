@@ -8,7 +8,6 @@ import Foundation
 
 struct HealthResponse: Codable, Sendable {
     let status: String
-    let demoMode: Bool
     let lastSync: String?
     let llmProvider: String
     let hasGarminTokens: Bool
@@ -153,7 +152,6 @@ struct GarminStatusResponse: Codable, Sendable {
     let hasTokens: Bool
     let email: String?
     let pendingLogin: Bool?
-    let demoMode: Bool
 }
 
 struct GarminLoginRequest: Encodable, Sendable {

@@ -23,13 +23,6 @@ load_dotenv(REPO_ROOT / ".env", override=False)
 load_dotenv(override=False)
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None or raw.strip() == "":
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "y", "on"}
-
-
 def _env_int(name: str, default: int) -> int:
     raw = os.getenv(name)
     if raw is None or raw.strip() == "":
@@ -58,7 +51,6 @@ class Settings:
     port: int
     db_path: Path
     garmin_token_dir: Path
-    demo_mode: bool
     garmin_email: str
     garmin_password: str
     llm_provider: str
@@ -89,7 +81,6 @@ def get_settings() -> Settings:
         garmin_token_dir=_resolve_path(
             _env_str("GARMIN_TOKEN_DIR", "./.garmin_tokens"), "./.garmin_tokens"
         ),
-        demo_mode=_env_bool("DEMO_MODE", True),
         garmin_email=_env_str("GARMIN_EMAIL"),
         garmin_password=_env_str("GARMIN_PASSWORD"),
         llm_provider=(_env_str("LLM_PROVIDER", "ollama") or "ollama").lower(),
@@ -114,9 +105,9 @@ def reload_settings() -> None:
     """Re-read the repo-root ``.env`` and clear cached settings.
 
     Long-lived helper processes (e.g. the MCP server) call this before reading
-    settings so edits to ``DEMO_MODE``, ``LLM_PROVIDER``, etc. apply without a
-    restart. Explicit environment variables already set by a parent process are
-    intentionally overridden by the file in this helper.
+    settings so edits to ``LLM_PROVIDER``, API keys, token paths, etc. apply
+    without a restart. Explicit environment variables already set by a parent
+    process are intentionally overridden by the file in this helper.
     """
     load_dotenv(REPO_ROOT / ".env", override=True)
     get_settings.cache_clear()
