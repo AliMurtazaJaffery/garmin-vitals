@@ -8,9 +8,9 @@ Garmin Vitals pulls your Garmin Connect history into a local SQLite archive, tur
 
 ## Why I built it
 
-I trialled the paid version of Strava and liked it — but I didn't want to pay for it. At the same time, I wanted to put an LLM over my own health data so I could understand myself better and plan things better. I also felt the Garmin Connect app wasn't very intuitive: it didn't have enough analysis, and a lot of the data wasn't displayed properly.
+I trialled the paid version of Strava and liked it — but I didn't want to pay for it. I also wanted a way to analyze my runs and build a plan to prepare for longer runs if I wanted to, and to put an LLM over my own health data so I could understand myself better and plan things better. I also felt the Garmin Connect app wasn't very intuitive: it didn't have enough analysis, and a lot of the data wasn't displayed properly.
 
-Garmin Vitals is my answer to all three: a local-first dashboard with the analysis I wanted, my Garmin data shown clearly, and an LLM layered over my archive to help me understand myself and plan better.
+Garmin Vitals is my answer to all of that: a local-first dashboard with the analysis I wanted, my Garmin data shown clearly, and an LLM layered over my archive to help me analyze my runs, plan for longer runs, understand myself better and plan better.
 
 ## Screenshots
 
