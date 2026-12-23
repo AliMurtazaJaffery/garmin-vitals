@@ -5,7 +5,7 @@
 ## Agent quick reference
 
 - **Purpose:** local-first macOS dashboard + AI analyst for Garmin health data — archive everything locally, analyze health/training, apply AI (OpenCode Go default) to improve recovery and performance.
-- **Stack:** `backend/` Python 3.13 + FastAPI + SQLite + `garminconnect` + OpenCode Go; `macos-app/` SwiftUI menu bar app + dashboard window. Desktop app only (no web UI).
+- **Stack:** `backend/` Python 3.13 + FastAPI + SQLite + `garminconnect` + OpenCode Go; `macos-app/` SwiftUI menu bar app + dashboard window; installable mobile PWA served by the same backend at `/app/`.
 - **Run/restart backend:** manual `cd backend && .venv/bin/uvicorn app.main:app --reload`, or `launchctl kickstart -k gui/$(id -u)/com.garminvitals.backend` after the permanent install.
 - **Mobile PWA:** served by the same backend at `http://127.0.0.1:8000/app/` (`/` redirects there); source in `backend/app/pwa/` (`index.html`, `styles.css`, `app.js`, `js/*.js`, `sw.js`, manifest, icons). Set `APP_ACCESS_TOKEN` to require `Authorization: Bearer <token>` / `X-App-Token` / `?token=` on non-loopback `/api/*` calls (loopback stays open for the macOS app). Static shell itself always loads; the PWA shows a token gate on 401.
 - **Always-on server deployment:** `deploy/` holds `Dockerfile`, `docker-compose.yml` (publishes only `127.0.0.1:8000`), `sync.sh`, `backup.sh`, systemd units/timers and `deploy/SETUP_GUIDE.md` (Oracle Cloud Always Free ARM VM + Tailscale Serve + iPhone Home Screen steps).
@@ -16,7 +16,7 @@
 - **Quick verification:** `backend/.venv/bin/python -m py_compile backend/app/*.py`; `curl -s http://127.0.0.1:8000/api/health`; API smoke checks below; rebuild/install Swift app with `macos-app/scripts/build_app.sh --install`.
 - **Data / AI design:** no vector RAG — deterministic SQLite queries build compact columnar snapshots (`daily_vitals.dates` + aligned `columns` + `stats`), every activity/note in the window, all-time weights, PRs, race predictions, averages and archive totals. AI defaults to the entire archive; natural-language date phrases override per chat turn; contextual **Analyze** buttons call `POST /api/analyze`.
 - **Safety:** informational only — never diagnose or give medical advice. Never test Garmin login with fake credentials; use cached tokens or the user's real account. Never commit `.env`, databases, tokens, `data/`, or screenshots containing secrets.
-- **Screenshots:** user-facing screenshots are stored in `docs/screenshots/` (used by README).
+- **Screenshots:** user-facing screenshots live in `docs/screenshots/` (six desktop macOS captures + `mobile-pwa.jpg`, used by the README). The current images use the author's own Garmin data; replace with anonymized/demo captures if desired.
 
 ---
 
@@ -101,6 +101,36 @@ At runtime the backend also creates (all git-ignored):
 
 ---
 
+## Architecture & deployment
+
+```mermaid
+flowchart LR
+    subgraph Local["Local Mac — native, no Docker"]
+        Mac["macOS menu bar app<br/>SwiftUI + Swift Charts"] --> Native["FastAPI backend<br/>Python venv + LaunchAgents"]
+        Native <--> LocalDB[("SQLite archive<br/>data/garmin_vitals.db")]
+    end
+
+    subgraph VM["Optional always-on VM (Oracle Free ARM)"]
+        Phone["iPhone PWA<br/>Home Screen"] -->|"HTTPS · Tailscale Serve"| Container["Docker container: garmin-vitals<br/>FastAPI + PWA"]
+        Container <-->|"bind-mounted data/<br/>+ .garmin_tokens/"| VDB[("SQLite archive")]
+        Timer["systemd timers<br/>sync 30 min · backup daily"] -.->|"docker compose exec"| Container
+    end
+
+    Agent["OpenCode MCP"] --> Native
+    Native <-->|"Garmin Connect · Open-Meteo"| Net["External APIs"]
+    Container <-->|"Garmin Connect · Open-Meteo"| Net
+    Native -.->|"Evaluate · Analyze · Chat"| LLM["OpenCode Go<br/>or Ollama / Gemini / OpenAI / Anthropic"]
+    Container -.->|"Evaluate · Analyze · Chat"| LLM
+```
+
+- **Stack:** Python 3.10+ (3.13 tested), FastAPI, SQLite, `garminconnect`, `httpx` backend; Swift 5.9+, SwiftUI, Swift Charts macOS app; vanilla JS/CSS/HTML PWA served by FastAPI (no build step, service worker app shell); optional Docker Compose + systemd on a free VM; Tailscale Serve for private HTTPS.
+- **Local mode (macOS, no Docker):** `macos-app/scripts/install_services.sh` builds `GarminVitalsBar.app` and installs two per-user LaunchAgents (backend via `backend/.venv`, menu bar app) that start at login. The PWA is also served locally at `http://127.0.0.1:8000/app/`.
+- **Hosted mode (optional always-on VM):** `deploy/Dockerfile` packages the same `backend/` code into a `python:3.13-slim` image and runs `uvicorn app.main:app --host 0.0.0.0 --port 8000`. `deploy/docker-compose.yml` builds from the repo root, reads `.env`, runs as uid/gid 1000, publishes only `127.0.0.1:8000:8000`, bind-mounts `../data` and `../.garmin_tokens`, adds a `/api/health` healthcheck and `restart: unless-stopped`. `deploy/sync.sh` and `deploy/backup.sh` run `docker compose exec -T garmin-vitals python scripts/sync_job.py` / `backup_db.py` so systemd timers drive the container while all data stays on the host. The step-by-step walkthrough is in `deploy/SETUP_GUIDE.md` (Oracle Cloud Always Free ARM VM + Tailscale Serve + iPhone Home Screen).
+
+**Docker is not required for local macOS use** — it is only used for the optional always-on VM (or if you prefer a container locally).
+
+---
+
 ## Requirements
 
 - macOS 14+ (Sonoma/Sequoia or newer; Apple Silicon recommended)
@@ -108,6 +138,8 @@ At runtime the backend also creates (all git-ignored):
 - Swift 5.9+ toolchain (Xcode 15+ **or** Command Line Tools; see the [Swift build note](#swift-build-note) below if you only have Command Line Tools)
 - Optional: [Ollama](https://ollama.com) for fully local LLM briefs (or any of the cloud API keys)
 - **OpenCode Go** subscription + Console API key for AI briefs and chat (default); optional Ollama / Gemini / OpenAI / Anthropic keys instead if you switch `LLM_PROVIDER`
+- Docker (optional only): needed for the always-on VM deployment or if you prefer containers; not needed for local macOS use.
+- Node.js (optional tooling): only for `node --check` PWA JS syntax checks / CI.
 
 ---
 
@@ -178,6 +210,22 @@ swift run
 - **Ask Garmin Vitals chat:** a chat panel in the dashboard with streaming replies, suggested prompts (sleep, readiness, training, HRV/stress), a **model dropdown pill** (click it in the AI Recovery Brief header — next to the green **Evaluate** button — to switch models instantly) + Go-usage badge, Stop/Clear controls and inline errors. If OpenCode Go isn't connected, it shows a **Connect OpenCode Go** button that opens a sheet (API key + model picker + usage meters, plus **Open OpenCode Console** and **Disconnect**). The popover's **Ask AI about your data** button opens the dashboard, switches to the **AI** tab and focuses the chat input.
 - The app auto-refreshes every **5 minutes** in the background via a `Task` timer, and refreshes when the popover opens if data is stale.
 - If the backend is not running, the app shows a friendly "Backend offline" banner with a **Retry** button instead of failing silently.
+
+### Environment & Air, activity details and best efforts
+
+- **Environment & Air context** — Open-Meteo (free, no API key) supplies outdoor temperature, humidity, wind, rain, PM2.5 / US AQI and pollen (where available; pollen is Europe-only) joined to daily vitals, plus same-day correlations against stress, resting HR, HRV and sleep. Activity conditions use each activity's own GPS start coordinates. Location auto-detects (IP city, fallback to latest activity GPS), and can be changed to any city in **Settings / PWA Settings**.
+- **Activity detail** — each session has a detail sheet with **GPS route map, laps/splits (with speed-per-lap chart), HR time-in-zones** and conditions at activity time. Laps, HR zones and GPS polyline sync once from Garmin and are stored locally (`GET /api/activities/{activity_id}`, `POST /api/activities/details/sync`).
+- **Best efforts** — fastest continuous 1 km, 5 km, 10 km, half marathon and marathon computed locally from stored running laps, all-time and over the last 90 days (`GET /api/activities/best-efforts`).
+- **Weather-adjusted pace** — each run/walk gets an `Adj Pace` estimate (heat-penalty based on activity conditions) with a hover detail and full conditions in the activity sheet.
+
+### Mobile PWA (`/app/`)
+
+The same backend serves a mobile-first, Home Screen–installable PWA at `/app/` (root `/` redirects there): **Today, Current** (with date navigator and section tabs), **Averages** (intervals + Avg Total Sleep vs target), **Trends** (SVG charts, tap sleep-stage bars for totals), **History**, **Activities** (type tabs, summary, charts, best efforts, detail sheet, per-type and per-session AI), **AI** (context-window pills defaulting to `All`, AI Recovery Brief with Evaluate/model picker, streaming chat via `/api/chat/stream` SSE, natural-language date ranges), **Notes** and **Settings** (archive/sync/backfill, Garmin token status, environment location, activity-details sync, OpenCode Go key/model/config, forget token).
+
+- No build step; `sw.js` caches the app shell (bump the cache name when changing shell files).
+- `APP_ACCESS_TOKEN` (optional) gates non-loopback `/api/*` calls; the PWA asks for it once on 401 and stores it in localStorage. Loopback (macOS app, scripts inside the server/container) bypasses it.
+- Static shell always loads; unauthenticated API calls return `401 {"detail":"Access token required."}`.
+- PWA source lives in `backend/app/pwa/` (`index.html`, `styles.css`, `app.js`, `js/core.js`, `js/today-current.js`, `js/averages-trends.js`, `js/history-activities.js`, `js/ai-notes-settings.js`, `js/app.js` equivalent is `app.js`, `sw.js`, `manifest.webmanifest`, `icons/`).
 
 ### Full history archive (SQLite)
 
@@ -790,3 +838,27 @@ Hooks kept clean for future phases:
   curl -s -X POST http://127.0.0.1:8000/api/evaluate -H "Content-Type: application/json" -d '{"days": 7}'; echo
   curl -s -X POST http://127.0.0.1:8000/api/notes -H "Content-Type: application/json" -d '{"text": "Smoke test note", "mood": 4, "energy": 3, "source": "cli"}'; echo
   ```
+
+---
+
+## Additional notes & limitations (moved from README)
+
+- **Where data lives:** `data/garmin_vitals.db` (git-ignored local SQLite, WAL mode). Copy it to back up while the backend is stopped, or run `backend/scripts/backup_db.py` / `deploy/backup.sh` for an online backup into `data/backups/`. Deleting the database deletes your archive; deleting `.garmin_tokens/` disconnects Garmin.
+- **Watch sensor limits:** metrics your watch/account doesn't report simply show `—`. For example, a Forerunner 170 has no skin-temperature sensor and the dashboard does not show skin temperature; SpO₂ appears only when Pulse Ox is enabled and Garmin records it. Garmin needs about three weeks of consistent overnight wear before HRV Status and Training Readiness produce full scores.
+- **Uninstall (macOS services):** `macos-app/scripts/uninstall_services.sh --remove-app` (add `--remove-logs` to remove logs too).
+- **Environment data:** Open-Meteo is free and needs no API key. Pollen data covers Europe only; air quality and weather availability vary by location.
+- **Screenshots use real data:** the images in `docs/screenshots/` and referenced by the README show the author's own Garmin metrics.
+- **Privacy & safety:** see the Privacy section above. In short: data stays in local SQLite (or your own VM); Garmin passwords are never stored; tokens/keys are `0600` and git-ignored; AI requests send only the compact snapshot when you trigger Evaluate / Analyze / chat (Ollama stays local); the app is informational only, not medical advice.
+
+## Pre-push checks & CI
+
+Run the same checks CI runs before pushing:
+
+```bash
+backend/.venv/bin/python -m py_compile backend/app/*.py backend/scripts/*.py
+for f in backend/app/pwa/js/*.js backend/app/pwa/app.js backend/app/pwa/sw.js; do
+  node --check "$f"
+done
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the Python compile and PWA JS syntax checks on Ubuntu and `swift build` in `macos-app/` on macOS. Pushing changes to `.github/workflows/` requires a `gh` token with the `workflow` scope: `gh auth refresh -h github.com -s workflow`.
