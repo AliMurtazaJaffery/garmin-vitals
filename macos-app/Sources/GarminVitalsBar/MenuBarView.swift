@@ -211,6 +211,9 @@ struct MetricTile: View {
                         .foregroundStyle(Color.gvMuted)
                         .lineLimit(1)
                 }
+                if let infoKey {
+                    OutlierBadge(infoKey: infoKey, size: 9)
+                }
             }
             if let subtitle {
                 Text(subtitle)
@@ -387,6 +390,9 @@ struct MenuBarView: View {
         }()
         let sleepSubtitle: String = {
             guard let v, let seconds = v.sleepDurationSec, seconds > 0 else { return "No data" }
+            if let napSec = v.napTotalSec, napSec > 0 {
+                return "\(Format.hoursMinutes(fromSeconds: seconds)) · nap \(Format.compactDuration(seconds: napSec))"
+            }
             return Format.hoursMinutes(fromSeconds: seconds)
         }()
         let batterySubtitle: String = {
@@ -473,6 +479,7 @@ struct MenuBarView: View {
                         .foregroundStyle(Color.gvMuted)
                     if let infoKey {
                         MetricInfoButton(key: infoKey, size: 8)
+                        OutlierBadge(infoKey: infoKey, size: 8.5)
                     }
                 }
                 Text(value)
@@ -735,8 +742,10 @@ struct SettingsView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var urlText = ""
+    @State private var locationQuery = ""
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Backend Settings")
@@ -825,6 +834,8 @@ struct SettingsView: View {
                     .stroke(Color.gvBorder, lineWidth: 1)
             )
 
+            locationCard
+
             HStack {
                 Button("Reset to Default") {
                     urlText = AppStore.defaultBaseURL
@@ -836,10 +847,147 @@ struct SettingsView: View {
             }
         }
         .padding(20)
-        .frame(width: 460)
+        }
+        .frame(width: 480, height: 660)
         .background(Color.gvBackground)
         .preferredColorScheme(.dark)
         .onAppear { urlText = store.baseURLString }
+    }
+
+    // MARK: Weather & air location
+
+    private var locationCard: some View {
+        let location = store.environment?.location
+        let busy = store.isSettingLocation || store.isSyncingEnvironment
+        return VStack(alignment: .leading, spacing: 9) {
+            Text("WEATHER & AIR LOCATION")
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(Color.gvMuted)
+            if let location {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "location.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.gvSky)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(location.name ?? "—")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.gvText)
+                        Text(EnvironmentFormat.locationSourceLabel(location.source))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.gvMuted)
+                    }
+                }
+            } else {
+                Text("No location detected yet.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.gvMuted)
+            }
+            HStack(spacing: 8) {
+                TextField("Search city — e.g. Rahim Yar Khan", text: $locationQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await store.searchEnvironmentLocations(query: locationQuery) } }
+                Button {
+                    Task { await store.searchEnvironmentLocations(query: locationQuery) }
+                } label: {
+                    HStack(spacing: 5) {
+                        if store.isSearchingLocation {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "magnifyingglass")
+                        }
+                        Text("Search")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                }
+                .disabled(store.isSearchingLocation || locationQuery.trimmingCharacters(in: .whitespacesAndNewlines).count < 2)
+            }
+            if store.isSettingLocation || store.isSyncingEnvironment {
+                HStack(spacing: 7) {
+                    ProgressView().controlSize(.small)
+                    Text(store.isSettingLocation ? "Updating location & weather/air data…" : "Refreshing weather & air quality…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+            if let searchError = store.locationSearchError, !searchError.isEmpty {
+                Text(searchError)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.gvRose)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !store.locationSearchResults.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(store.locationSearchResults.prefix(5)) { result in
+                        Button {
+                            Task { await store.setEnvironmentLocation(result) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "mappin.circle.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Color.gvGreen)
+                                Text(result.label ?? result.name)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(Color.gvText)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(String(format: "%.2f, %.2f", result.latitude, result.longitude))
+                                    .font(.system(size: 9.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.gvMuted)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .help("Set \(result.label ?? result.name) as the weather/air location")
+                    }
+                }
+                .padding(4)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.2)))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.gvBorder, lineWidth: 1))
+            }
+            HStack(spacing: 8) {
+                Button {
+                    Task { await store.resetEnvironmentLocation() }
+                } label: {
+                    Label("Auto-detect from network", systemImage: "location.circle")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(busy)
+                .help("Use your internet connection's city (IP-based); falls back to your latest activity's GPS")
+                Spacer(minLength: 0)
+                Button {
+                    Task { await store.syncEnvironment(refreshLocation: true) }
+                } label: {
+                    Label("Re-detect & refresh", systemImage: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(busy)
+                .help("Re-check your network location and refresh weather, air quality and pollen")
+            }
+            Text("Weather, air quality and pollen use your network (IP) location by default and re-check it every 24h — or search for any city to override. Activity conditions always use that activity's own GPS start, so runs recorded while travelling get the right weather.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Color.gvMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.2))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
     }
 
     private func apply() {

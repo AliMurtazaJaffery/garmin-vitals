@@ -115,6 +115,19 @@ struct DetailedVitalsView: View {
             return "\(startTime)–\(endTime)"
         }()
         let sleepNeed = v.sleepNeedMin.map { Format.compactDuration(seconds: $0 * 60) } ?? "—"
+        let napList = v.naps ?? []
+        let napCount = v.napCount ?? (v.naps != nil ? napList.count : nil)
+        let napTotal = v.napTotalSec ?? (v.naps != nil ? napList.reduce(0) { $0 + ($1.durationSec ?? 0) } : nil)
+        let napCountText: String = {
+            guard let napCount else { return "—" }
+            if napCount == 0 { return "None" }
+            return "\(napCount)"
+        }()
+        let napTotalText = Format.compactDuration(seconds: napTotal)
+        let napTimes: String = {
+            if napList.isEmpty { return "—" }
+            return napList.map { "\($0.startClock)–\($0.endClock) (\($0.durationText))" }.joined(separator: " · ")
+        }()
         let readiness = v.trainingReadiness.map { "\(Format.intText($0)) / 100" } ?? "—"
         let readinessLevel = Format.displayCode(v.readinessLevel)
         let readinessFeedback = Format.displayCode(v.readinessFeedback)
@@ -218,6 +231,9 @@ struct DetailedVitalsView: View {
                 DetailItem(label: "Awake", value: Format.hoursMinutes(fromSeconds: v.sleepAwakeSec)),
                 DetailItem(label: "Sleep window", value: sleepWindow),
                 DetailItem(label: "Sleep need", value: sleepNeed),
+                DetailItem(label: "Naps", value: napCountText),
+                DetailItem(label: "Nap total", value: napTotalText),
+                DetailItem(label: "Nap times", value: napTimes),
                 DetailItem(label: "Avg HR", value: doubleUnit(v.sleepAvgHr, "bpm")),
                 DetailItem(label: "Avg HRV", value: doubleUnit(v.sleepAvgHrv, "ms")),
                 DetailItem(label: "Avg respiration", value: doubleUnit(v.sleepAvgRespiration, "br/min")),

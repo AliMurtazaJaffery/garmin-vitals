@@ -177,6 +177,11 @@ enum MetricHelp {
             summary: "Nightly sleep split into Deep, Light, REM and Awake time.",
             detail: "Hover any bar to see total sleep and the exact stage breakdown for that night."
         ),
+        "naps": MetricInfoItem(
+            title: "Naps",
+            summary: "Daytime naps Garmin recorded for the day, with each nap's start, end, duration and source.",
+            detail: "Garmin's watch can auto-detect naps, or you can log one manually in Garmin Connect. Naps are kept separate from overnight sleep — Garmin's sleep duration, score and stage totals do not include nap time."
+        ),
         // MARK: Activity
         "steps": MetricInfoItem(
             title: "Steps",
@@ -364,13 +369,101 @@ enum MetricHelp {
         // MARK: Archive / averages
         "avg_sleep": MetricInfoItem(
             title: "Average sleep",
-            summary: "Average time asleep per night across nights with sleep data in this interval.",
-            detail: "Averaged only over recorded nights (not over days without sleep data). Use the interval cards to compare recent weeks with your longer-term baseline."
+            summary: "Average overnight sleep per night across nights with sleep data in this interval.",
+            detail: "Averaged only over recorded nights (not over days without sleep data). Naps are excluded here; see Total sleep for overnight + daytime naps combined."
+        ),
+        "sleep_total": MetricInfoItem(
+            title: "Average total sleep — night + naps",
+            summary: "Average daily sleep combining overnight sleep and recorded daytime naps.",
+            detail: "Averaged over days with overnight sleep or naps in this interval. Compared with your average daily Garmin Sleep Need; the accumulated total for the whole window is also shown. A shortfall is a guide, not a diagnosis."
+        ),
+        "sleep_target": MetricInfoItem(
+            title: "Daily sleep target",
+            summary: "Garmin's average personal Sleep Need per night across the days in this interval.",
+            detail: "Sleep Need adjusts with training load, HRV, stress and sleep history. Comparing your average total sleep (night + naps) with this target shows whether you are keeping up day to day."
         ),
         "local_archive": MetricInfoItem(
             title: "Local archive",
             summary: "Number of days of health data stored in the local SQLite database.",
             detail: "Garmin Vitals keeps all synced history on this Mac; normal Sync never deletes older days."
+        ),
+        // MARK: Activity detail (map, splits, HR zones, best efforts)
+        "activity_max_hr": MetricInfoItem(
+            title: "Max heart rate",
+            summary: "Highest heart rate recorded during the activity (bpm).",
+            detail: "Peaks often happen on the fastest climbs or final sprints."
+        ),
+        "activity_map": MetricInfoItem(
+            title: "Route map",
+            summary: "GPS track recorded by your watch, drawn with MapKit.",
+            detail: "Fetched from Garmin Connect as an encoded polyline and stored locally (only for outdoor activities with GPS). Tap any activity row to open it."
+        ),
+        "splits": MetricInfoItem(
+            title: "Splits & laps",
+            summary: "Each recorded lap: distance, time, pace, heart rate, elevation and calories.",
+            detail: "Auto laps are usually 1 km or 1 mile; manual lap-button presses create shorter laps. The chart plots speed per lap so faster laps are taller."
+        ),
+        "hr_zones": MetricInfoItem(
+            title: "Heart rate zones",
+            summary: "Time spent in each Garmin heart-rate zone during the activity.",
+            detail: "Zones come from your Garmin heart-rate zone settings (Z1 recovery → Z5 max). Percentages are the share of time with HR recorded."
+        ),
+        "best_efforts": MetricInfoItem(
+            title: "Best efforts",
+            summary: "Fastest continuous 1 km, 5 km, 10 km, half marathon and marathon computed from your recorded running laps.",
+            detail: "Each activity's laps are walked as consecutive segments; the excess distance beyond the target is trimmed at the final lap's pace. 'All-time' covers your whole archive; 'Last 90D' only the last 90 days. Requires synced activity splits."
+        ),
+        // MARK: Activity weather / heat-adjusted pace
+        "weather_adjusted_pace": MetricInfoItem(
+            title: "Weather-adjusted pace",
+            summary: "An estimate of the pace you'd likely have run in comfortable ~12°C 'feels like' conditions.",
+            detail: "Uses a simple first-order heat model: about 0.35% slower per °C above 12°C feels-like temperature, capped at 12%. It ignores wind, sun, fitness and acclimation, so treat it as a rough comparison between hot and cool days — not a lab measurement."
+        ),
+        // MARK: Environment & air quality
+        "environment": MetricInfoItem(
+            title: "Environment & Air",
+            summary: "Outdoor weather, air quality (PM2.5 / AQI) and pollen at your area, from Open-Meteo (free, no API key).",
+            detail: "Location is auto-detected from your network (IP-based, city-level, refreshed daily) with your latest activity's GPS as fallback — or choose a city in Settings → Weather & Air Location (or WEATHER_CITY / WEATHER_LAT / WEATHER_LON in .env). Activity conditions use that activity's own GPS start. Correlations against stress, resting HR, HRV and sleep are same-day Pearson r over your own history — exploratory (correlation is not causation) and never medical advice."
+        ),
+        "temperature": MetricInfoItem(
+            title: "Temperature",
+            summary: "Outdoor air temperature at your location (°C): daily high / low and mean.",
+            detail: "From the Open-Meteo forecast/archive models for the coordinates of your latest activity."
+        ),
+        "apparent_temp": MetricInfoItem(
+            title: "Feels like",
+            summary: "Apparent temperature (°C) combining air temperature, humidity, wind and solar radiation.",
+            detail: "This is the value used for the heat pace adjustment on runs and walks."
+        ),
+        "humidity": MetricInfoItem(
+            title: "Relative humidity",
+            summary: "Mean outdoor relative humidity for the day (%).",
+            detail: "High humidity reduces sweat evaporation, making effort feel harder in warm conditions."
+        ),
+        "wind": MetricInfoItem(
+            title: "Wind",
+            summary: "Maximum hourly wind speed for the day (km/h).",
+            detail: "From Open-Meteo's weather model; a headwind can slow pace noticeably."
+        ),
+        "precipitation": MetricInfoItem(
+            title: "Rain",
+            summary: "Total precipitation for the day (mm).",
+            detail: "Sum of rain/snow equivalent from Open-Meteo."
+        ),
+        "us_aqi": MetricInfoItem(
+            title: "US Air Quality Index (AQI)",
+            summary: "Daily maximum US AQI from Open-Meteo's CAMS air-quality model.",
+            detail: "0–50 Good · 51–100 Moderate · 101–150 Unhealthy for sensitive groups · 151–200 Unhealthy · 201–300 Very unhealthy · 301+ Hazardous. Individual sensitivity varies; this is informational context, not medical advice."
+        ),
+        "pm25": MetricInfoItem(
+            title: "PM2.5",
+            summary: "Daily mean fine particulate matter (µg/m³) — particles small enough to reach deep into the lungs.",
+            detail: "The WHO 24-hour guideline is ≤ 15 µg/m³. Smoke, dust, traffic and industry raise PM2.5. In this app it is also compared with your own stress, resting HR, HRV and sleep as exploratory correlations."
+        ),
+        "pollen": MetricInfoItem(
+            title: "Pollen",
+            summary: "Daily pollen index (highest species mean, grains/m³) from Open-Meteo's CAMS Europe model.",
+            detail: "Covers grass, birch, alder, olive, mugwort and ragweed. Open-Meteo pollen data is available for Europe only — outside Europe the app shows 'N/A' and uses weather + air quality instead. Informational only; not medical advice."
         )
     ]
 
@@ -428,6 +521,13 @@ enum MetricHelp {
         "Awake": "awake_sleep",
         "Sleep window": "sleep_window",
         "Sleep need": "sleep_need",
+        "Sleep target": "sleep_target",
+        "Total sleep": "sleep_total",
+        "Avg total sleep": "sleep_total",
+        "Night sleep": "sleep_duration",
+        "Naps": "naps",
+        "Nap total": "naps",
+        "Nap times": "naps",
         "Avg HR": "sleep_avg_hr",
         "Avg HRV": "sleep_avg_hrv",
         "Avg respiration": "sleep_avg_respiration",
@@ -438,6 +538,15 @@ enum MetricHelp {
         "Weight": "weight",
         "BMI": "bmi",
         "Body fat": "body_fat",
+        "Temp": "temperature",
+        "Feels like": "apparent_temp",
+        "Humidity": "humidity",
+        "Wind": "wind",
+        "Rain": "precipitation",
+        "US AQI": "us_aqi",
+        "PM2.5": "pm25",
+        "Pollen": "pollen",
+        "Max HR (activity)": "activity_max_hr",
     ]
 
     static func item(for key: String?) -> MetricInfoItem? {
@@ -456,10 +565,12 @@ struct MetricInfoButton: View {
     let key: String
     var size: CGFloat = 10
     @State private var showing = false
+    @State private var hideTask: Task<Void, Never>?
 
     var body: some View {
         if let item = MetricHelp.item(for: key) {
             Button {
+                hideTask?.cancel()
                 showing.toggle()
             } label: {
                 Image(systemName: "info.circle")
@@ -468,7 +579,24 @@ struct MetricInfoButton: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("\(item.title): \(item.summary)")
+            // Show the explanation as soon as the pointer hovers over the icon
+            // (clicking still toggles it for accessibility / keyboard users).
+            .onHover { hovering in
+                hideTask?.cancel()
+                if hovering {
+                    showing = true
+                } else {
+                    hideTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(180))
+                        guard !Task.isCancelled else { return }
+                        showing = false
+                    }
+                }
+            }
+            .onDisappear {
+                hideTask?.cancel()
+                showing = false
+            }
             .accessibilityLabel("About \(item.title)")
             .popover(isPresented: $showing, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {

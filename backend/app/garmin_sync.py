@@ -28,7 +28,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterator
 
-from . import db
+from . import activity_details, db, environment
 from .config import get_settings
 
 logger = logging.getLogger("garmin_vitals.sync")
@@ -315,6 +315,86 @@ def _parse_sleep_values(values: Any) -> dict[str, Any]:
         "skin_temp_c": _round1(values.get("skinTempC")),
         "sleep_bb_change": _to_int(values.get("bodyBatteryChange")),
         "hrv_status": str(hrv_status).upper() if hrv_status and str(hrv_status).upper() != "NONE" else None,
+    }
+
+
+def _normalize_gmt_timestamp(value: Any) -> str | None:
+    """Normalize a Garmin naive GMT timestamp to ``YYYY-MM-DDTHH:MM:SS``."""
+    if value is None:
+        return None
+    text = str(value).strip().replace(" ", "T")
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1]
+    if "." in text:
+        text = text.split(".", 1)[0]
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return text[:19] or None
+    return moment.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _local_from_gmt(gmt_text: str | None, offset_min: Any) -> str | None:
+    """Apply Garmin's minutes-from-GMT offset to a naive GMT nap timestamp."""
+    if not gmt_text:
+        return None
+    try:
+        moment = datetime.fromisoformat(gmt_text)
+    except ValueError:
+        return gmt_text
+    offset = _to_int(offset_min)
+    if offset is not None:
+        moment = moment + timedelta(minutes=offset)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _map_nap(item: Any, synced_at: str) -> dict[str, Any] | None:
+    """Map one item from ``client.get_naps(date)`` to a ``naps`` row."""
+    if not isinstance(item, dict):
+        return None
+    start_gmt = _normalize_gmt_timestamp(item.get("napStartTimestampGMT"))
+    end_gmt = _normalize_gmt_timestamp(item.get("napEndTimestampGMT"))
+    calendar_date = str(item.get("calendarDate") or "")[:10] or (
+        start_gmt[:10] if start_gmt else None
+    )
+    if not calendar_date:
+        return None
+    duration = _to_int(item.get("napTimeSec"))
+    if duration is None and start_gmt and end_gmt:
+        try:
+            duration = int(
+                (datetime.fromisoformat(end_gmt) - datetime.fromisoformat(start_gmt)).total_seconds()
+            )
+        except ValueError:
+            duration = None
+    if duration is None or duration <= 0:
+        return None
+    start_offset = _to_int(item.get("napStartTimeOffset"))
+    end_offset = _to_int(item.get("napEndTimeOffset"))
+    start_local = _local_from_gmt(start_gmt, start_offset) if start_gmt else None
+    end_local = _local_from_gmt(end_gmt, end_offset) if end_gmt else None
+    feedback_raw = item.get("napFeedback")
+    feedback = str(feedback_raw).strip() if feedback_raw else None
+    if feedback and feedback.upper() == "NONE":
+        feedback = None
+    source = _to_int(item.get("napSource"))
+    nap_id = f"{calendar_date}:{start_gmt or start_local or ''}:{end_gmt or end_local or ''}"
+    return {
+        "nap_id": nap_id,
+        "calendar_date": calendar_date,
+        "start_gmt": start_gmt,
+        "end_gmt": end_gmt,
+        "start_local": start_local,
+        "end_local": end_local,
+        "start_offset_min": start_offset,
+        "end_offset_min": end_offset,
+        "duration_sec": duration,
+        "feedback": feedback,
+        "source": source,
+        "raw_json": item,
+        "synced_at": synced_at,
     }
 
 
@@ -860,8 +940,38 @@ def sync_garmin_data(days: int = 14, full: bool = False) -> dict[str, Any]:
         db.upsert_daily_vital(record)
         synced_days += 1
 
+    # ---- 6b. Naps (Garmin exposes naps per calendar day, not as a range) -----
+    synced_nap_days = 0
+    synced_naps = 0
+    nap_failures = 0
+    if hasattr(client, "get_naps"):
+        cursor = start_day
+        while cursor <= end_day:
+            day_iso = cursor.isoformat()
+            raw_naps = _safe_call(client.get_naps, day_iso)
+            if raw_naps is None:
+                nap_failures += 1
+            else:
+                if isinstance(raw_naps, dict):
+                    raw_items = raw_naps.get("naps") or raw_naps.get("dailyNapDTOS") or []
+                elif isinstance(raw_naps, list):
+                    raw_items = raw_naps
+                else:
+                    raw_items = []
+                mapped_naps: list[dict[str, Any]] = []
+                for item in raw_items:
+                    mapped_nap = _map_nap(item, synced_at)
+                    if mapped_nap is not None:
+                        mapped_naps.append(mapped_nap)
+                db.replace_naps_for_date(day_iso, mapped_naps, synced_at=synced_at)
+                synced_naps += len(mapped_naps)
+                if mapped_naps:
+                    synced_nap_days += 1
+            cursor += timedelta(days=1)
+
     # ---- 7. Activities --------------------------------------------------------
     synced_activities = 0
+    synced_activity_ids: list[str] = []
     for act in activities_raw:
         mapped = _map_activity(act, synced_at)
         if not mapped:
@@ -871,6 +981,25 @@ def sync_garmin_data(days: int = 14, full: bool = False) -> dict[str, Any]:
                 continue
         db.upsert_activity(mapped)
         synced_activities += 1
+        synced_activity_ids.append(mapped["activity_id"])
+
+    # ---- 7b. Per-activity details + environment context -----------------------
+    synced_activity_details = 0
+    synced_environment_days = 0
+    try:
+        detail_ids = None if full else synced_activity_ids
+        details_summary = activity_details.sync_details_for_client(client, detail_ids, force=False)
+        synced_activity_details = int(details_summary.get("synced") or 0)
+    except Exception as exc:  # noqa: BLE001 - detail sync must not break the core sync
+        logger.warning("Activity detail sync failed: %s", exc)
+    try:
+        if full:
+            env_summary = environment.sync_environment()
+        else:
+            env_summary = environment.sync_environment(start_date=start_iso, end_date=end_iso)
+        synced_environment_days = int(env_summary.get("days_synced") or 0)
+    except Exception as exc:  # noqa: BLE001 - Open-Meteo issues must not break the Garmin sync
+        logger.warning("Environment sync failed: %s", exc)
 
     # ---- 8. Personal records + race predictions ------------------------------
     synced_records = 0
@@ -892,6 +1021,11 @@ def sync_garmin_data(days: int = 14, full: bool = False) -> dict[str, Any]:
         "synced_activities": synced_activities,
         "synced_weigh_ins": body_synced,
         "synced_personal_records": synced_records,
+        "synced_naps": synced_naps,
+        "synced_nap_days": synced_nap_days,
+        "synced_nap_failures": nap_failures,
+        "synced_activity_details": synced_activity_details,
+        "synced_environment_days": synced_environment_days,
         "synced_at": synced_at,
         "full": full,
         "history_start": archive.get("first_date"),

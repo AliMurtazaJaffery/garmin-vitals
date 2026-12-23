@@ -1,0 +1,14 @@
+.git
+.env
+data/
+.garmin_tokens/
+backend/.venv/
+**/__pycache__/
+*.pyc
+*.pyo
+.dockerignore
+Dockerfile
+docs/
+macos-app/
+deploy/docker-compose.yml
+deploy/systemd/

@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS daily_vitals (
     sleep_spo2 REAL,
     skin_temp_c REAL,
     sleep_bb_change INTEGER,
+    nap_count INTEGER,
+    nap_total_sec INTEGER,
     hrv_five_min_high REAL,
     hrv_baseline_low REAL,
     hrv_baseline_high REAL,
@@ -87,6 +89,22 @@ CREATE TABLE IF NOT EXISTS daily_vitals (
     acwr_status TEXT,
     training_status TEXT,
     fitness_age REAL,
+    raw_json TEXT,
+    synced_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS naps (
+    nap_id TEXT PRIMARY KEY,        -- calendar date + GMT start/end
+    calendar_date TEXT NOT NULL,
+    start_gmt TEXT,
+    end_gmt TEXT,
+    start_local TEXT,
+    end_local TEXT,
+    start_offset_min INTEGER,
+    end_offset_min INTEGER,
+    duration_sec INTEGER,
+    feedback TEXT,
+    source INTEGER,                 -- Garmin napSource (0 auto, 2 manual, ...)
     raw_json TEXT,
     synced_at TEXT NOT NULL
 );
@@ -170,8 +188,42 @@ CREATE TABLE IF NOT EXISTS app_meta (
     updated_at TEXT NOT NULL
 );
 
+-- Per-activity detail fetched from Garmin: laps/splits, HR time-in-zones,
+-- decoded GPS track points and Open-Meteo conditions during the activity.
+CREATE TABLE IF NOT EXISTS activity_details (
+    activity_id TEXT PRIMARY KEY,
+    splits_json TEXT,
+    hr_zones_json TEXT,
+    track_json TEXT,
+    weather_json TEXT,
+    details_synced_at TEXT,
+    weather_synced_at TEXT
+);
+
+-- Daily environmental context (Open-Meteo, no API key): weather, air quality and pollen.
+CREATE TABLE IF NOT EXISTS environment_daily (
+    date TEXT PRIMARY KEY,
+    temp_mean_c REAL,
+    temp_max_c REAL,
+    temp_min_c REAL,
+    apparent_temp_mean_c REAL,
+    humidity_mean REAL,
+    precip_mm REAL,
+    wind_max_kmh REAL,
+    weather_code INTEGER,
+    pm25 REAL,
+    pm10 REAL,
+    european_aqi REAL,
+    us_aqi REAL,
+    pollen_index REAL,
+    pollen_json TEXT,
+    location_name TEXT,
+    fetched_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_activities_start_time ON activities (start_time DESC);
 CREATE INDEX IF NOT EXISTS idx_activities_date ON activities (date);
+CREATE INDEX IF NOT EXISTS idx_naps_date ON naps (calendar_date);
 CREATE INDEX IF NOT EXISTS idx_evaluations_created_at ON evaluations (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notes_date ON notes (date);
 CREATE INDEX IF NOT EXISTS idx_body_composition_date ON body_composition (calendar_date);
@@ -208,6 +260,8 @@ DAILY_VITALS_COLUMN_TYPES: dict[str, str] = {
     "sleep_spo2": "REAL",
     "skin_temp_c": "REAL",
     "sleep_bb_change": "INTEGER",
+    "nap_count": "INTEGER",
+    "nap_total_sec": "INTEGER",
     "hrv_five_min_high": "REAL",
     "hrv_baseline_low": "REAL",
     "hrv_baseline_high": "REAL",
@@ -276,6 +330,8 @@ DAILY_VITALS_FIELDS: tuple[str, ...] = (
     "sleep_spo2",
     "skin_temp_c",
     "sleep_bb_change",
+    "nap_count",
+    "nap_total_sec",
     "hrv_five_min_high",
     "hrv_baseline_low",
     "hrv_baseline_high",
@@ -303,6 +359,21 @@ BODY_COMPOSITION_FIELDS: tuple[str, ...] = (
     "muscle_mass_kg",
     "visceral_fat",
     "metabolic_age",
+    "source",
+    "raw_json",
+)
+
+NAP_FIELDS: tuple[str, ...] = (
+    "nap_id",
+    "calendar_date",
+    "start_gmt",
+    "end_gmt",
+    "start_local",
+    "end_local",
+    "start_offset_min",
+    "end_offset_min",
+    "duration_sec",
+    "feedback",
     "source",
     "raw_json",
 )
@@ -460,8 +531,164 @@ def upsert_daily_vitals(records: list[dict[str, Any]]) -> int:
     return len(records)
 
 
+NAP_SOURCE_LABELS: dict[int, str] = {
+    0: "Auto-detected",
+    1: "Garmin Connect",
+    2: "Manual",
+}
+
+
+def _serialize_nap(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    data = dict(row)
+    source = data.get("source")
+    try:
+        source_int = int(source) if source is not None else None
+    except (TypeError, ValueError):
+        source_int = None
+    if "source_label" not in data:
+        data["source_label"] = (
+            NAP_SOURCE_LABELS.get(source_int, "Garmin Connect")
+            if source_int is not None
+            else None
+        )
+    return data
+
+
+def _attach_naps(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attach each day's nap breakdown as ``naps`` (list, oldest first)."""
+    if not rows:
+        return rows
+    wanted = {str(row.get("date") or row.get("calendar_date") or "")[:10] for row in rows}
+    wanted.discard("")
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    if wanted:
+        with connection() as conn:
+            nap_rows = conn.execute(
+                "SELECT * FROM naps ORDER BY calendar_date ASC, COALESCE(start_gmt, '') ASC, nap_id ASC"
+            ).fetchall()
+        for nap_row in nap_rows:
+            nap = _serialize_nap(nap_row)
+            day = str(nap.get("calendar_date") or "")[:10]
+            if day in wanted:
+                grouped.setdefault(day, []).append(nap)
+    for row in rows:
+        day = str(row.get("date") or row.get("calendar_date") or "")[:10]
+        row["naps"] = grouped.get(day, [])
+    return rows
+
+
+def replace_naps_for_date(
+    calendar_date: str,
+    records: list[dict[str, Any]],
+    *,
+    synced_at: str | None = None,
+) -> int:
+    """Replace all stored naps for one Garmin calendar day.
+
+    Garmin's nap endpoint is per-day, so a successful fetch is authoritative for
+    that date (removed naps disappear). The daily_vitals aggregate columns
+    ``nap_count`` / ``nap_total_sec`` are refreshed at the same time when that
+    day has a row.
+    """
+    day = str(calendar_date)[:10]
+    if not day:
+        return 0
+    timestamp = synced_at or now_iso()
+    columns = [*NAP_FIELDS, "synced_at"]
+    placeholders = ", ".join("?" for _ in columns)
+    total_sec = 0
+    count = 0
+    with connection() as conn:
+        conn.execute("DELETE FROM naps WHERE calendar_date = ?", (day,))
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            duration = record.get("duration_sec")
+            try:
+                duration_int = max(0, int(duration)) if duration is not None else 0
+            except (TypeError, ValueError):
+                duration_int = 0
+            values: list[Any] = []
+            for col in columns:
+                if col == "synced_at":
+                    values.append(timestamp)
+                elif col == "raw_json":
+                    values.append(_json_dumps(record.get(col)))
+                elif col == "nap_id":
+                    values.append(str(record.get(col) or f"{day}:{count}"))
+                else:
+                    values.append(record.get(col))
+            conn.execute(f"INSERT OR REPLACE INTO naps ({', '.join(columns)}) VALUES ({placeholders})", values)
+            total_sec += duration_int
+            count += 1
+        conn.execute(
+            "UPDATE daily_vitals SET nap_count = ?, nap_total_sec = ? WHERE date = ?",
+            (count, total_sec, day),
+        )
+    return count
+
+
+def get_naps(days: int = 14) -> list[dict[str, Any]]:
+    """Naps ascending by day/start. ``days <= 0`` returns the whole archive."""
+    with connection() as conn:
+        if days is None or int(days) <= 0:
+            rows = conn.execute(
+                "SELECT * FROM naps ORDER BY calendar_date ASC, COALESCE(start_gmt, '') ASC, nap_id ASC"
+            ).fetchall()
+        else:
+            limit = max(1, min(int(days), 3650))
+            end_row = conn.execute(
+                "SELECT MAX(date) AS d FROM daily_vitals"
+            ).fetchone()
+            end_day = str(end_row["d"]) if end_row is not None and end_row["d"] else None
+            if end_day is not None:
+                try:
+                    end_date = date.fromisoformat(end_day[:10])
+                except ValueError:
+                    end_date = date.today()
+            else:
+                end_date = date.today()
+            start_day = (end_date - timedelta(days=limit - 1)).isoformat()
+            end_day = end_date.isoformat()
+            rows = conn.execute(
+                """
+                SELECT * FROM naps
+                WHERE calendar_date >= ? AND calendar_date <= ?
+                ORDER BY calendar_date ASC, COALESCE(start_gmt, '') ASC, nap_id ASC
+                """,
+                (start_day, end_day),
+            ).fetchall()
+    return [_serialize_nap(row) for row in rows]
+
+
+def get_naps_for_range(start: str | None = None, end: str | None = None) -> list[dict[str, Any]]:
+    """Naps between optional ``start`` and ``end`` dates (inclusive), oldest first."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if start:
+        clauses.append("calendar_date >= ?")
+        params.append(str(start)[:10])
+    if end:
+        clauses.append("calendar_date <= ?")
+        params.append(str(end)[:10])
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    with connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM naps"
+            f"{where} ORDER BY calendar_date ASC, COALESCE(start_gmt, '') ASC, nap_id ASC",
+            params,
+        ).fetchall()
+    return [_serialize_nap(row) for row in rows]
+
+
+def count_naps() -> int:
+    with connection() as conn:
+        row = conn.execute("SELECT COUNT(*) AS c FROM naps").fetchone()
+    return int(row["c"]) if row else 0
+
+
 def get_daily_vitals(days: int = 14) -> list[dict[str, Any]]:
-    """Return daily_vitals rows ascending by date.
+    """Return daily_vitals rows ascending by date, with each day's ``naps`` attached.
 
     ``days > 0`` returns the most recent ``days`` rows; ``days <= 0`` returns
     the complete archive (up to a safety cap of 10 years of days).
@@ -476,13 +703,38 @@ def get_daily_vitals(days: int = 14) -> list[dict[str, Any]]:
             rows = conn.execute(
                 "SELECT * FROM daily_vitals ORDER BY date DESC LIMIT ?", (limit,)
             ).fetchall()
-    return [dict(row) for row in reversed(rows)]
+    records = [dict(row) for row in reversed(rows)]
+    return _attach_naps(records)
 
 
 def get_latest_vitals() -> dict[str, Any] | None:
+    """Latest day with at least one core daily health metric.
+
+    A new calendar day can briefly have only a training-status row (no sleep,
+    steps, HRV or heart-rate data yet); skip those sparse rows so Today/Current
+    keep showing the latest meaningful snapshot instead of a wall of dashes.
+    """
     with connection() as conn:
-        row = conn.execute("SELECT * FROM daily_vitals ORDER BY date DESC LIMIT 1").fetchone()
-    return dict(row) if row else None
+        row = conn.execute(
+            """
+            SELECT * FROM daily_vitals
+            WHERE steps IS NOT NULL
+               OR sleep_score IS NOT NULL
+               OR resting_hr IS NOT NULL
+               OR hrv_last_night_avg IS NOT NULL
+               OR body_battery_current IS NOT NULL
+               OR stress_avg IS NOT NULL
+               OR training_readiness IS NOT NULL
+               OR calories_total IS NOT NULL
+            ORDER BY date DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if row is None:
+            row = conn.execute("SELECT * FROM daily_vitals ORDER BY date DESC LIMIT 1").fetchone()
+    if row is None:
+        return None
+    return _attach_naps([dict(row)])[0]
 
 
 def get_vital_by_date(day: str) -> dict[str, Any] | None:
@@ -837,7 +1089,10 @@ def get_archive_summary() -> dict[str, Any]:
                 COALESCE(SUM(CASE WHEN sleep_duration_sec IS NOT NULL AND sleep_duration_sec > 0 THEN 1 ELSE 0 END), 0) AS sleep_nights,
                 COALESCE(SUM(CASE WHEN training_readiness IS NOT NULL THEN 1 ELSE 0 END), 0) AS readiness_days,
                 COALESCE(SUM(CASE WHEN vo2_max IS NOT NULL THEN 1 ELSE 0 END), 0) AS vo2_days,
-                COALESCE(SUM(CASE WHEN hrv_last_night_avg IS NOT NULL THEN 1 ELSE 0 END), 0) AS hrv_days
+                COALESCE(SUM(CASE WHEN hrv_last_night_avg IS NOT NULL THEN 1 ELSE 0 END), 0) AS hrv_days,
+                COALESCE(SUM(nap_count), 0) AS total_naps,
+                COALESCE(SUM(nap_total_sec), 0) AS total_nap_sec,
+                COALESCE(SUM(CASE WHEN nap_count > 0 THEN 1 ELSE 0 END), 0) AS nap_days
             FROM daily_vitals
             """
         ).fetchone()
@@ -864,6 +1119,7 @@ def get_archive_summary() -> dict[str, Any]:
 
 
 AVERAGE_INTERVALS: tuple[tuple[int, str], ...] = (
+    (3, "3D"),
     (7, "7D"),
     (14, "14D"),
     (30, "30D"),
@@ -891,6 +1147,22 @@ _AVERAGE_SELECT = """
         AVG(sleep_avg_hrv) AS avg_sleep_avg_hrv,
         AVG(sleep_avg_respiration) AS avg_sleep_avg_respiration,
         AVG(sleep_bb_change) AS avg_sleep_bb_change,
+        COALESCE(SUM(CASE WHEN nap_count > 0 THEN 1 ELSE 0 END), 0) AS nap_days,
+        AVG(CASE WHEN nap_total_sec > 0 THEN nap_total_sec END) AS avg_nap_duration_sec,
+        COALESCE(SUM(CASE WHEN (COALESCE(sleep_duration_sec, 0) + COALESCE(nap_total_sec, 0)) > 0 THEN 1 ELSE 0 END), 0) AS total_sleep_days,
+        AVG(CASE WHEN (COALESCE(sleep_duration_sec, 0) + COALESCE(nap_total_sec, 0)) > 0
+                 THEN COALESCE(sleep_duration_sec, 0) + COALESCE(nap_total_sec, 0) END) AS avg_total_sleep_sec,
+        AVG(CASE WHEN (COALESCE(sleep_duration_sec, 0) + COALESCE(nap_total_sec, 0)) > 0
+                 THEN COALESCE(sleep_duration_sec, 0) END) AS avg_total_night_sleep_sec,
+        AVG(CASE WHEN (COALESCE(sleep_duration_sec, 0) + COALESCE(nap_total_sec, 0)) > 0
+                 THEN COALESCE(nap_total_sec, 0) END) AS avg_total_nap_sec,
+        AVG(CASE WHEN nap_count > 0 THEN nap_count END) AS avg_nap_count,
+        COALESCE(SUM(nap_count), 0) AS total_naps,
+        COALESCE(SUM(nap_total_sec), 0) AS total_nap_sec,
+        COALESCE(SUM(CASE WHEN sleep_duration_sec > 0 THEN sleep_duration_sec ELSE 0 END), 0) AS total_night_sleep_sec,
+        COALESCE(SUM(CASE WHEN sleep_duration_sec > 0 THEN sleep_duration_sec ELSE 0 END), 0)
+            + COALESCE(SUM(nap_total_sec), 0) AS total_sleep_sec,
+        COALESCE(SUM(COALESCE(sleep_need_min, 0)), 0) * 60 AS total_sleep_need_sec,
         AVG(hrv_last_night_avg) AS avg_hrv_last_night,
         AVG(hrv_weekly_avg) AS avg_hrv_weekly,
         AVG(resting_hr) AS avg_resting_hr,
@@ -912,6 +1184,17 @@ def _round_averages(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     for key, value in data.items():
         if key in {"days_recorded", "nights", "first_date", "last_date"}:
             continue
+        if key in {
+            "nap_days",
+            "total_naps",
+            "total_nap_sec",
+            "total_sleep_days",
+            "total_night_sleep_sec",
+            "total_sleep_sec",
+            "total_sleep_need_sec",
+        }:
+            data[key] = int(value or 0)
+            continue
         if isinstance(value, float):
             data[key] = round(value, 2)
     data["days_recorded"] = int(data.get("days_recorded") or 0)
@@ -920,7 +1203,7 @@ def _round_averages(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
 
 
 def get_interval_averages() -> dict[str, Any]:
-    """Average health metrics for 7D/14D/30D/60D/90D/6M/1Y and the full archive.
+    """Average health metrics for 3D/7D/14D/30D/60D/90D/6M/1Y and the full archive.
 
     Rolling windows are anchored to the latest recorded day in the local
     archive (not the wall clock), so averages stay meaningful even before the
@@ -928,7 +1211,14 @@ def get_interval_averages() -> dict[str, Any]:
     """
     intervals: list[dict[str, Any]] = []
     with connection() as conn:
-        latest_row = conn.execute("SELECT MAX(date) AS latest FROM daily_vitals").fetchone()
+        latest_row = conn.execute(
+            """
+            SELECT MAX(date) AS latest FROM daily_vitals
+            WHERE steps IS NOT NULL OR sleep_score IS NOT NULL OR resting_hr IS NOT NULL
+               OR hrv_last_night_avg IS NOT NULL OR body_battery_current IS NOT NULL
+               OR stress_avg IS NOT NULL OR training_readiness IS NOT NULL OR calories_total IS NOT NULL
+            """
+        ).fetchone()
         latest_text = latest_row["latest"] if latest_row is not None and latest_row["latest"] else None
         try:
             end = date.fromisoformat(latest_text) if latest_text else date.today()
@@ -983,6 +1273,221 @@ def get_insights() -> dict[str, Any]:
         "body_composition": get_body_composition(),
         "personal_records": get_personal_records(),
         "race_predictions": _public_race_predictions(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# activity_details (splits, HR zones, GPS track, activity weather)
+# ---------------------------------------------------------------------------
+
+
+def _json_obj(raw: Any) -> Any:
+    """Parse a JSON column, returning ``None`` on missing/invalid data."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (dict, list)):
+        return raw
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def get_activity(activity_id: str) -> dict[str, Any] | None:
+    with connection() as conn:
+        row = conn.execute("SELECT * FROM activities WHERE activity_id = ?", (str(activity_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def upsert_activity_details(
+    activity_id: str,
+    *,
+    splits: list[dict[str, Any]] | None = None,
+    hr_zones: list[dict[str, Any]] | None = None,
+    track: list[list[float]] | None = None,
+    weather: dict[str, Any] | None = None,
+    details_synced: bool = False,
+    weather_synced: bool = False,
+) -> None:
+    """Merge per-activity detail fields into ``activity_details``.
+
+    Only the arguments that are provided (not ``None``) are overwritten, so the
+    Garmin-sourced core details and the Open-Meteo weather context can be synced
+    independently without erasing each other.
+    """
+    now = now_iso()
+    with connection() as conn:
+        existing = conn.execute(
+            "SELECT * FROM activity_details WHERE activity_id = ?", (str(activity_id),)
+        ).fetchone()
+        record = dict(existing) if existing else {"activity_id": str(activity_id)}
+        if splits is not None:
+            record["splits_json"] = json.dumps(splits, ensure_ascii=False, separators=(",", ":"))
+        if hr_zones is not None:
+            record["hr_zones_json"] = json.dumps(hr_zones, ensure_ascii=False, separators=(",", ":"))
+        if track is not None:
+            record["track_json"] = json.dumps(track, ensure_ascii=False, separators=(",", ":"))
+        if weather is not None:
+            record["weather_json"] = json.dumps(weather, ensure_ascii=False, separators=(",", ":"))
+        if details_synced:
+            record["details_synced_at"] = now
+        if weather_synced:
+            record["weather_synced_at"] = now
+        columns = [
+            "activity_id",
+            "splits_json",
+            "hr_zones_json",
+            "track_json",
+            "weather_json",
+            "details_synced_at",
+            "weather_synced_at",
+        ]
+        values = [record.get(col) for col in columns]
+        updates = ", ".join(f"{col} = excluded.{col}" for col in columns if col != "activity_id")
+        conn.execute(
+            f"INSERT INTO activity_details ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)}) "
+            f"ON CONFLICT(activity_id) DO UPDATE SET {updates}",
+            values,
+        )
+
+
+def _parse_activity_detail_row(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    data = dict(row)
+    return {
+        "activity_id": data.get("activity_id"),
+        "splits": _json_list(data.get("splits_json")),
+        "hr_zones": _json_list(data.get("hr_zones_json")),
+        "track": _json_list(data.get("track_json")),
+        "weather": _json_obj(data.get("weather_json")),
+        "details_synced_at": data.get("details_synced_at"),
+        "weather_synced_at": data.get("weather_synced_at"),
+    }
+
+
+def get_activity_details(activity_id: str) -> dict[str, Any] | None:
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM activity_details WHERE activity_id = ?", (str(activity_id),)
+        ).fetchone()
+    return _parse_activity_detail_row(row) if row else None
+
+
+def get_all_activity_details() -> dict[str, dict[str, Any]]:
+    """All stored per-activity details keyed by ``activity_id`` (parsed JSON)."""
+    with connection() as conn:
+        rows = conn.execute("SELECT * FROM activity_details").fetchall()
+    return {str(row["activity_id"]): _parse_activity_detail_row(row) for row in rows}
+
+
+# ---------------------------------------------------------------------------
+# environment_daily (Open-Meteo weather, air quality, pollen)
+# ---------------------------------------------------------------------------
+
+ENVIRONMENT_FIELDS: tuple[str, ...] = (
+    "date",
+    "temp_mean_c",
+    "temp_max_c",
+    "temp_min_c",
+    "apparent_temp_mean_c",
+    "humidity_mean",
+    "precip_mm",
+    "wind_max_kmh",
+    "weather_code",
+    "pm25",
+    "pm10",
+    "european_aqi",
+    "us_aqi",
+    "pollen_index",
+    "pollen_json",
+    "location_name",
+)
+
+
+def upsert_environment_daily(records: list[dict[str, Any]]) -> int:
+    """Merge daily environment rows by ``date`` (non-null incoming values win)."""
+    if not records:
+        return 0
+    written: set[str] = set()
+    with connection() as conn:
+        for incoming in records:
+            day = str(incoming.get("date") or "").strip()
+            if not day:
+                continue
+            existing = conn.execute("SELECT * FROM environment_daily WHERE date = ?", (day,)).fetchone()
+            record: dict[str, Any] = {"date": day, "fetched_at": now_iso()}
+            if existing:
+                old = dict(existing)
+                for key in ENVIRONMENT_FIELDS:
+                    if key != "date" and old.get(key) is not None:
+                        record[key] = old[key]
+            for key in ENVIRONMENT_FIELDS:
+                if key == "date":
+                    continue
+                value = incoming.get(key)
+                if value is not None:
+                    record[key] = value
+            if incoming.get("pollen_json") is not None or incoming.get("pollen") is not None:
+                pollen = incoming.get("pollen_json") if incoming.get("pollen_json") is not None else incoming.get("pollen")
+                record["pollen_json"] = _json_dumps(pollen) if not isinstance(pollen, str) else pollen
+            columns = [*ENVIRONMENT_FIELDS, "fetched_at"]
+            values = []
+            for col in columns:
+                if col == "fetched_at":
+                    values.append(record.get("fetched_at") or now_iso())
+                elif col == "pollen_json":
+                    values.append(_json_dumps(record.get(col)))
+                else:
+                    values.append(record.get(col))
+            updates = ", ".join(f"{col} = excluded.{col}" for col in columns if col != "date")
+            conn.execute(
+                f"INSERT INTO environment_daily ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)}) "
+                f"ON CONFLICT(date) DO UPDATE SET {updates}",
+                values,
+            )
+            written.add(day)
+    return len(written)
+
+
+def _parse_environment_row(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    data = dict(row)
+    pollen = _json_obj(data.pop("pollen_json", None))
+    if not isinstance(pollen, dict) or not pollen:
+        pollen = None
+    data["pollen"] = pollen
+    return data
+
+
+def get_environment_daily(days: int = 120) -> list[dict[str, Any]]:
+    """Environment rows ascending by date (most recent ``days`` days when > 0)."""
+    with connection() as conn:
+        if days and int(days) > 0:
+            capped = max(1, min(int(days), 3650))
+            rows = conn.execute(
+                "SELECT * FROM environment_daily ORDER BY date DESC LIMIT ?", (capped,)
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM environment_daily ORDER BY date DESC LIMIT 3650").fetchall()
+    return [_parse_environment_row(row) for row in reversed(rows)]
+
+
+def clear_environment_daily() -> int:
+    """Delete all daily environment rows (used when the location changes)."""
+    with connection() as conn:
+        cur = conn.execute("DELETE FROM environment_daily")
+        return int(cur.rowcount or 0)
+
+
+def get_environment_coverage() -> dict[str, Any]:
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS days_count, MIN(date) AS first_date, MAX(date) AS last_date, MAX(fetched_at) AS fetched_at FROM environment_daily"
+        ).fetchone()
+    data = dict(row) if row else {}
+    return {
+        "days_count": int(data.get("days_count") or 0),
+        "first_date": data.get("first_date"),
+        "last_date": data.get("last_date"),
+        "fetched_at": data.get("fetched_at"),
     }
 
 

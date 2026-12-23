@@ -93,12 +93,19 @@ def get_overview() -> dict[str, Any]:
             "body_composition": db.count_body_composition(),
             "personal_records": db.count_personal_records(),
             "notes": db.count_notes(),
+            "naps": db.count_naps(),
             "evaluations": db.count_evaluations(),
         },
         "archive": db.get_archive_summary(),
         "latest_vitals": latest_vitals,
         "latest_evaluation": latest_eval_summary,
     }
+
+
+@mcp.tool()
+def get_naps(days: int = 14) -> list[dict[str, Any]]:
+    """Recorded daytime naps ascending by date/start (1-3650; 0 = entire archive)."""
+    return db.get_naps(_clamp_days(days, maximum=3650) if days else 0)
 
 
 @mcp.tool()
@@ -122,6 +129,7 @@ def get_history(days: int = 14, fields: str | None = None) -> list[dict[str, Any
     stress_avg, stress_max, stress duration splits, sleep_score, sleep_quality, sleep_start/end,
     sleep_duration_sec, sleep_deep_sec, sleep_light_sec, sleep_rem_sec, sleep_awake_sec,
     sleep_need_min, sleep_avg_hr, sleep_avg_hrv, sleep_avg_respiration, skin_temp_c, sleep_bb_change,
+    nap_count, nap_total_sec, naps (list of individual daytime naps with start/end/duration/source/feedback),
     steps, steps_goal, distance_m, floors_up/down, intensity_moderate/vigorous/goal,
     calories_total/active/resting, hydration_ml, spo2_avg, respiration_avg/min/max, vo2_max,
     training_readiness, readiness_level, readiness_feedback, acute_load, chronic_load,
@@ -146,7 +154,7 @@ def get_insights() -> dict[str, Any]:
 
 @mcp.tool()
 def get_averages() -> dict[str, Any]:
-    """Average sleep, HRV, resting HR, steps, readiness and more across 7D, 14D, 30D, 60D, 90D, 6M, 1Y and All intervals."""
+    """Average sleep, HRV, resting HR, steps, readiness and more across 3D, 7D, 14D, 30D, 60D, 90D, 6M, 1Y and All intervals."""
     return db.get_interval_averages()
 
 
@@ -253,16 +261,18 @@ def analyze_insight(
     focus: str = "sleep_stages",
     days: int = 30,
     activity_id: str | None = None,
+    date: str | None = None,
 ) -> dict[str, Any]:
     """Run a contextual AI analysis on one chart/trend, averages interval, current section, archive history or single activity.
 
     scope: trend (focus hrv_rhr|body_battery_stress|sleep_stages|steps|sleep_readiness|training_load|weight),
     averages (days interval e.g. 7/14/30/0), current (focus recovery|sleep|activity|cardio),
-    history (all-time archive) or activity (requires activity_id). Uses OpenCode Go.
+    history (all-time archive) or activity (requires activity_id). For current,
+    pass an optional date (YYYY-MM-DD) to analyze that day and the prior 14 days. Uses OpenCode Go.
     """
     reload_settings()
     try:
-        result = insight_analysis.analyze(scope, focus, days, activity_id=activity_id)
+        result = insight_analysis.analyze(scope, focus, days, activity_id=activity_id, date=date)
         return {"ok": True, **result}
     except insight_analysis.InsightAnalysisError as exc:
         return {"ok": False, "error": str(exc)}

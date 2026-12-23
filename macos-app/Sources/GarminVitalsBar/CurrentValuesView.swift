@@ -1,13 +1,17 @@
 // CurrentValuesView.swift
-// "Current Values" dashboard tab: latest recorded reading for every health
-// metric, presented as vertically stacked, icon-rich section cards with metric
-// tiles, progress bars, captions and info icons.
+// "Current Values" dashboard tab: recorded readings for a selected day
+// (defaults to the latest day), presented as vertically stacked, icon-rich
+// section cards with metric tiles, progress bars, captions and info icons.
+// A date navigator + calendar lets you browse every recorded day in the archive.
 
 import SwiftUI
 
 struct CurrentValuesView: View {
     @EnvironmentObject private var store: AppStore
     @State private var insightTarget: AnalysisTarget?
+    @State private var selectedDate: String?
+    @State private var showCalendar = false
+    @State private var selectedSectionKey = "recovery"
 
     private struct ValueItem: Identifiable {
         let id = UUID()
@@ -18,6 +22,8 @@ struct CurrentValuesView: View {
         let tint: Color
         let caption: String?
         let progress: Double?
+        /// Explicit baseline metric key when it differs from `infoKey` (e.g. floors up/down, overnight SpO₂).
+        let outlierKey: String?
 
         init(
             label: String,
@@ -26,7 +32,8 @@ struct CurrentValuesView: View {
             icon: String,
             tint: Color,
             caption: String? = nil,
-            progress: Double? = nil
+            progress: Double? = nil,
+            outlierKey: String? = nil
         ) {
             self.label = label
             self.value = value
@@ -35,11 +42,12 @@ struct CurrentValuesView: View {
             self.tint = tint
             self.caption = caption
             self.progress = progress
+            self.outlierKey = outlierKey
         }
     }
 
     private struct ValueSection: Identifiable {
-        let id = UUID()
+        var id: String { focusKey }
         let title: String
         let subtitle: String
         let icon: String
@@ -48,7 +56,9 @@ struct CurrentValuesView: View {
         let badge: String?
         let badgeKey: String?
         let badgeTint: Color
+        let badgeOutlierKey: String?
         let showsSleepStages: Bool
+        let showsNapBreakdown: Bool
         let items: [ValueItem]
 
         init(
@@ -60,7 +70,9 @@ struct CurrentValuesView: View {
             badge: String? = nil,
             badgeKey: String? = nil,
             badgeTint: Color = .gvGreen,
+            badgeOutlierKey: String? = nil,
             showsSleepStages: Bool = false,
+            showsNapBreakdown: Bool = false,
             items: [ValueItem]
         ) {
             self.title = title
@@ -71,21 +83,88 @@ struct CurrentValuesView: View {
             self.badge = badge
             self.badgeKey = badgeKey
             self.badgeTint = badgeTint
+            self.badgeOutlierKey = badgeOutlierKey
             self.showsSleepStages = showsSleepStages
+            self.showsNapBreakdown = showsNapBreakdown
             self.items = items
         }
     }
 
-    private var latestWeight: BodyComposition? {
-        store.insights?.bodyComposition.last(where: { $0.weightKg != nil })
+    /// Days with at least one core reading — keeps sparse status-only rows out of
+    /// the day navigator (matches the backend's "latest meaningful day" rule).
+    private var archiveRows: [DailyVitals] {
+        var rows = store.history.filter { hasMeaningfulData($0) }
+        if let v = store.today?.vitals, hasMeaningfulData(v),
+           !rows.contains(where: { $0.date == v.date }) {
+            rows.append(v)
+            rows.sort { $0.date < $1.date }
+        }
+        return rows
     }
 
-    private var latestVo2: (value: Double, date: String?)? {
-        if let today = store.today?.vitals?.vo2Max { return (today, nil) }
-        if let row = store.history.reversed().first(where: { $0.vo2Max != nil }), let value = row.vo2Max {
-            return (value, row.date)
+    private func hasMeaningfulData(_ v: DailyVitals) -> Bool {
+        v.steps != nil
+            || v.sleepScore != nil
+            || v.sleepDurationSec != nil
+            || v.restingHr != nil
+            || v.hrvLastNightAvg != nil
+            || v.bodyBatteryCurrent != nil
+            || v.stressAvg != nil
+            || v.trainingReadiness != nil
+            || v.caloriesTotal != nil
+            || v.vo2Max != nil
+            || v.napCount != nil
+            || v.napTotalSec != nil
+    }
+
+    private var selectedRow: DailyVitals? {
+        if let selectedDate, let match = archiveRows.first(where: { $0.date == selectedDate }) {
+            return match
         }
+        return archiveRows.last
+    }
+
+    private var selectedIndex: Int? {
+        guard let row = selectedRow else { return nil }
+        return archiveRows.firstIndex(where: { $0.date == row.date })
+    }
+
+    private var latestRecordedDate: String? { archiveRows.last?.date }
+
+    private var isViewingLatest: Bool {
+        guard let row = selectedRow else { return true }
+        return row.date == latestRecordedDate
+    }
+
+    private func baselines(for date: String) -> BaselinesResponse? {
+        if let cached = store.baselinesByDate[date] { return cached }
+        if store.baselines?.asOf == date { return store.baselines }
         return nil
+    }
+
+    private func weight(onOrBefore day: String) -> BodyComposition? {
+        let weighIns = (store.insights?.bodyComposition ?? [])
+            .filter { $0.calendarDate <= day && $0.weightKg != nil }
+        return weighIns.last
+    }
+
+    private func vo2(onOrBefore day: String) -> (value: Double, date: String)? {
+        guard let row = archiveRows.last(where: { $0.date <= day && $0.vo2Max != nil }),
+              let value = row.vo2Max else { return nil }
+        return (value, row.date)
+    }
+
+    private func stepDay(_ delta: Int) {
+        guard let index = selectedIndex else { return }
+        let target = index + delta
+        guard archiveRows.indices.contains(target) else { return }
+        let day = archiveRows[target].date
+        selectedDate = day == latestRecordedDate ? nil : day
+    }
+
+    private func selectDay(_ day: String) {
+        selectedDate = day == latestRecordedDate ? nil : day
+        showCalendar = false
     }
 
     private func intUnit(_ value: Int?, _ unit: String) -> String {
@@ -100,27 +179,38 @@ struct CurrentValuesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center, spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "waveform.path.ecg")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.gvSky)
-                    Text("Current Values")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Color.gvText)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Current Values")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(Color.gvText)
+                        if let row = selectedRow {
+                            Text(isViewingLatest
+                                 ? "Latest readings · \(Format.dayTitle(day: row.date))"
+                                 : "Viewing \(Format.dayTitle(day: row.date)) · earlier recorded day")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(isViewingLatest ? Color.gvMuted : Color.gvAmber)
+                        }
+                    }
                 }
-                Spacer()
-                if let v = store.today?.vitals {
-                    Text("Latest readings · \(Format.dayTitle(day: v.date))")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.gvMuted)
+                Spacer(minLength: 8)
+                if let row = selectedRow, let index = selectedIndex {
+                    dayNavigator(row: row, index: index)
                 }
             }
 
-            if let v = store.today?.vitals {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(sections(for: v)) { section in
-                        sectionCard(section, vitals: v)
+            if let v = selectedRow {
+                let dayBaselines = baselines(for: v.date)
+                let allSections = sections(for: v)
+                let activeSection = allSections.first(where: { $0.focusKey == selectedSectionKey }) ?? allSections.first
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionTabs(allSections)
+                    if let activeSection {
+                        sectionCard(activeSection, vitals: v, baselines: dayBaselines)
                     }
                 }
             } else {
@@ -132,15 +222,160 @@ struct CurrentValuesView: View {
                     .gvCard()
             }
         }
+        .task(id: selectedRow?.date ?? "") {
+            if let day = selectedRow?.date {
+                await store.loadBaselines(for: day)
+            }
+        }
+        .onChange(of: archiveRows.map(\.date)) { _, dates in
+            if let selectedDate, !dates.contains(selectedDate) {
+                self.selectedDate = nil
+            }
+        }
         .sheet(item: $insightTarget) { target in
             AIAnalysisSheet(target: target)
                 .environmentObject(store)
         }
     }
 
-    // MARK: Section cards (stacked vertically)
+    // MARK: Day navigator
 
-    private func sectionCard(_ section: ValueSection, vitals: DailyVitals) -> some View {
+    private func dayNavigator(row: DailyVitals, index: Int) -> some View {
+        let day = row.date
+        let atStart = index <= 0
+        let atEnd = index >= archiveRows.count - 1
+        return HStack(spacing: 4) {
+            Button {
+                stepDay(-1)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(atStart ? Color.gvMuted.opacity(0.4) : Color.gvText)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.white.opacity(0.05)))
+                    .overlay(Circle().stroke(Color.gvBorder, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(atStart)
+            .help(atStart ? "Earliest recorded day" : "Previous recorded day")
+            .accessibilityLabel("Previous recorded day")
+
+            Button {
+                showCalendar.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.gvGreen)
+                    Text(Format.dayTitle(day: day))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.gvText)
+                        .monospacedDigit()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color.gvMuted)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.gvSurface))
+                .overlay(
+                    Capsule().stroke(isViewingLatest ? Color.gvBorder : Color.gvGreen.opacity(0.55), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .help("Open calendar — jump to any recorded day")
+            .accessibilityLabel("Choose a recorded day, currently \(Format.dayTitle(day: day))")
+            .popover(isPresented: $showCalendar, arrowEdge: .bottom) {
+                HistoryDayCalendar(
+                    selectedDate: day,
+                    dataDates: Set(archiveRows.map(\.date)),
+                    latestDate: latestRecordedDate ?? day,
+                    onSelect: { picked in
+                        selectDay(picked)
+                    }
+                )
+            }
+
+            Button {
+                stepDay(1)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(atEnd ? Color.gvMuted.opacity(0.4) : Color.gvText)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.white.opacity(0.05)))
+                    .overlay(Circle().stroke(Color.gvBorder, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(atEnd)
+            .help(atEnd ? "Latest recorded day" : "Next recorded day")
+            .accessibilityLabel("Next recorded day")
+
+            if !isViewingLatest {
+                Button {
+                    selectedDate = nil
+                } label: {
+                    Text("Latest")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(Color.gvGreen)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.gvGreen.opacity(0.14)))
+                        .overlay(Capsule().stroke(Color.gvGreen.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help("Jump back to the latest recorded day")
+                .accessibilityLabel("Jump to latest recorded day")
+            }
+        }
+    }
+
+    // MARK: Section tabs
+
+    private func sectionTabs(_ sections: [ValueSection]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(sections) { section in
+                    let active = section.focusKey == selectedSectionKey
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            selectedSectionKey = section.focusKey
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: section.icon)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(active ? section.accent : Color.gvMuted)
+                            Text(section.title)
+                                .font(.system(size: 11, weight: active ? .bold : .medium))
+                                .foregroundStyle(active ? Color.gvText : Color.gvMuted)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(active ? section.accent.opacity(0.16) : Color.white.opacity(0.035))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(active ? section.accent.opacity(0.55) : Color.gvBorder, lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show \(section.title)")
+                    .accessibilityLabel(section.title)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 1)
+        }
+    }
+
+    // MARK: Section card (selected tab)
+
+    private func sectionCard(_ section: ValueSection, vitals: DailyVitals, baselines: BaselinesResponse?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 10) {
                 ZStack {
@@ -170,6 +405,9 @@ struct CurrentValuesView: View {
                         if let badgeKey = section.badgeKey {
                             MetricInfoButton(key: badgeKey, size: 9)
                         }
+                        if let badgeOutlierKey = section.badgeOutlierKey {
+                            OutlierBadge(metricKey: badgeOutlierKey, size: 9, baselines: baselines)
+                        }
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
@@ -177,12 +415,16 @@ struct CurrentValuesView: View {
                     .overlay(Capsule().stroke(section.badgeTint.opacity(0.3), lineWidth: 1))
                 }
                 Button {
+                    let dayLabel = Format.dayTitle(day: vitals.date)
                     insightTarget = AnalysisTarget(
                         scope: "current",
                         focus: section.focusKey,
                         days: 14,
+                        date: vitals.date,
                         title: "Current · \(section.title)",
-                        subtitle: "Latest readings + last 14 days context"
+                        subtitle: vitals.date == latestRecordedDate
+                            ? "\(dayLabel) · latest readings + last 14 days"
+                            : "\(dayLabel) · that day + prior 14 days"
                     )
                 } label: {
                     HStack(spacing: 3) {
@@ -204,6 +446,9 @@ struct CurrentValuesView: View {
             if section.showsSleepStages {
                 sleepStageBar(vitals)
             }
+            if section.showsNapBreakdown && (vitals.naps != nil || vitals.napCount != nil) {
+                napBreakdown(vitals)
+            }
 
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 200), spacing: 9, alignment: .top)],
@@ -211,7 +456,7 @@ struct CurrentValuesView: View {
                 spacing: 9
             ) {
                 ForEach(section.items) { item in
-                    metricTile(item)
+                    metricTile(item, baselines: baselines)
                 }
             }
         }
@@ -233,7 +478,7 @@ struct CurrentValuesView: View {
         )
     }
 
-    private func metricTile(_ item: ValueItem) -> some View {
+    private func metricTile(_ item: ValueItem, baselines: BaselinesResponse?) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 8) {
                 ZStack {
@@ -253,12 +498,15 @@ struct CurrentValuesView: View {
                             .minimumScaleFactor(0.8)
                         MetricInfoButton(key: item.infoKey, size: 8.5)
                     }
-                    Text(item.value)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(item.value == "—" ? Color.gvMuted : Color.gvText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                    HStack(spacing: 4) {
+                        Text(item.value)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(item.value == "—" ? Color.gvMuted : Color.gvText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        OutlierBadge(metricKey: item.outlierKey ?? item.infoKey, size: 10, baselines: baselines)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -367,6 +615,90 @@ struct CurrentValuesView: View {
         }
     }
 
+    // MARK: Nap breakdown
+
+    @ViewBuilder
+    private func napBreakdown(_ v: DailyVitals) -> some View {
+        let naps = v.naps ?? []
+        let totalSec = v.napTotalSec ?? naps.reduce(0) { $0 + ($1.durationSec ?? 0) }
+        let count = v.napCount ?? naps.count
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 4) {
+                Text("NAPS")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.7)
+                    .foregroundStyle(Color.gvMuted)
+                MetricInfoButton(key: "naps", size: 9)
+                Spacer(minLength: 4)
+                if naps.isEmpty || totalSec <= 0 {
+                    Text("None recorded")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.gvMuted)
+                } else {
+                    Text("\(count) nap\(count == 1 ? "" : "s") · \(Format.compactDuration(seconds: totalSec)) total")
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.gvText)
+                }
+            }
+            if !naps.isEmpty {
+                VStack(spacing: 5) {
+                    ForEach(naps) { nap in
+                        HStack(alignment: .center, spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.gvIndigo.opacity(0.16))
+                                    .frame(width: 22, height: 22)
+                                Image(systemName: "bed.double.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Color.gvIndigo)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(nap.startClock) – \(nap.endClock)")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.gvText)
+                                Text(nap.feedbackText ?? "Recorded nap")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(Color.gvMuted)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.78)
+                            }
+                            Spacer(minLength: 4)
+                            Text(nap.durationText)
+                                .font(.system(size: 11, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.gvText)
+                            Text(nap.sourceText)
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(Color.gvMuted)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.white.opacity(0.06)))
+                                .overlay(Capsule().stroke(Color.gvBorder, lineWidth: 1))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.black.opacity(0.14))
+                        )
+                    }
+                }
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.16))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
+    }
+
     // MARK: Sections
 
     private func sections(for v: DailyVitals) -> [ValueSection] {
@@ -448,13 +780,25 @@ struct CurrentValuesView: View {
         let stressProgress = v.stressAvg.map { min(max(Double($0) / 100.0, 0), 1) }
         let batteryProgress = v.bodyBatteryCurrent.map { min(max(Double($0) / 100.0, 0), 1) }
 
-        let vo2Value = latestVo2.map { "\(Format.doubleText($0.value, digits: 1)) mL/kg/min" } ?? "—"
-        let vo2Caption: String? = latestVo2.flatMap { info in
-            info.date.map { "Latest reading \(Format.shortDate(day: $0))" } ?? "Today's reading"
+        let dayWeight = weight(onOrBefore: v.date)
+        let dayVo2 = vo2(onOrBefore: v.date)
+        let vo2Value = dayVo2.map { "\(Format.doubleText($0.value, digits: 1)) mL/kg/min" } ?? "—"
+        let vo2Caption: String? = dayVo2.map { info in
+            info.date == v.date
+                ? "Reading \(Format.shortDate(day: info.date))"
+                : "Latest before · \(Format.shortDate(day: info.date))"
         }
-        let weightText: String = latestWeight?.weightKg.map { "\(Format.doubleText($0, digits: 1)) kg" } ?? "—"
-        let bmiText: String = latestWeight?.bmi.map { Format.doubleText($0, digits: 1) } ?? "—"
-        let weightCaption: String? = latestWeight.map { "Weigh-in \(Format.shortDate(day: $0.calendarDate))" }
+        let weightText: String = dayWeight?.weightKg.map { "\(Format.doubleText($0, digits: 1)) kg" } ?? "—"
+        let bmiText: String = dayWeight?.bmi.map { Format.doubleText($0, digits: 1) } ?? "—"
+        let weightCaption: String? = dayWeight.map {
+            $0.calendarDate == v.date
+                ? "Weigh-in \(Format.shortDate(day: $0.calendarDate))"
+                : "Last weigh-in · \(Format.shortDate(day: $0.calendarDate))"
+        }
+        let weightBodyCaption: String? = dayWeight.map {
+            let prefix = $0.calendarDate == v.date ? "From weigh-in" : "From last weigh-in"
+            return "\(prefix) \(Format.shortDate(day: $0.calendarDate))"
+        }
         let respirationRange: String = {
             switch (v.respirationMin, v.respirationMax) {
             case let (low?, high?):
@@ -467,6 +811,19 @@ struct CurrentValuesView: View {
         let trainingStatusBadge = v.trainingStatus.map { Format.displayCode($0) }
         let trainingStatusTint: Color = (v.trainingStatus ?? "").lowercased().contains("productive") ? .gvGreen : .gvAmber
         let sleepScoreBadge = v.sleepScore.map { "\(Format.intText($0)) / 100" }
+        let napList = v.naps ?? []
+        let napCount = v.napCount ?? (v.naps != nil ? napList.count : nil)
+        let napTotal = v.napTotalSec ?? (v.naps != nil ? napList.reduce(0) { $0 + ($1.durationSec ?? 0) } : nil)
+        let napTileValue: String = {
+            guard napCount != nil || napTotal != nil else { return "—" }
+            guard let total = napTotal, total > 0 else { return "None" }
+            return Format.compactDuration(seconds: total)
+        }()
+        let napTileCaption: String? = {
+            guard let count = napCount else { return nil }
+            if count <= 0 { return "No naps recorded" }
+            return "\(count) nap\(count == 1 ? "" : "s") today"
+        }()
         let sleepQualityTint: Color = {
             switch (v.sleepQuality ?? "").uppercased() {
             case "EXCELLENT", "GOOD": return .gvGreen
@@ -587,7 +944,9 @@ struct CurrentValuesView: View {
                 badge: sleepScoreBadge,
                 badgeKey: sleepScoreBadge == nil ? nil : "sleep_score",
                 badgeTint: sleepQualityTint,
+                badgeOutlierKey: sleepScoreBadge == nil ? nil : "sleep_score",
                 showsSleepStages: true,
+                showsNapBreakdown: true,
                 items: [
                     ValueItem(
                         label: "Duration",
@@ -611,6 +970,14 @@ struct CurrentValuesView: View {
                         infoKey: "sleep_window",
                         icon: "bed.double.fill",
                         tint: .gvIndigo
+                    ),
+                    ValueItem(
+                        label: "Naps",
+                        value: napTileValue,
+                        infoKey: "naps",
+                        icon: "bed.double.fill",
+                        tint: .gvIndigo,
+                        caption: napTileCaption
                     ),
                     ValueItem(
                         label: "Sleep need",
@@ -678,7 +1045,8 @@ struct CurrentValuesView: View {
                         infoKey: "spo2",
                         icon: "drop.fill",
                         tint: .gvSky,
-                        caption: v.sleepSpo2 == nil ? "Not reported" : "Pulse Ox overnight"
+                        caption: v.sleepSpo2 == nil ? "Not reported" : "Pulse Ox overnight",
+                        outlierKey: "sleep_spo2"
                     ),
                 ]
             ),
@@ -753,14 +1121,16 @@ struct CurrentValuesView: View {
                         value: Format.intText(v.floorsUp),
                         infoKey: "floors",
                         icon: "arrow.up.circle.fill",
-                        tint: .gvSky
+                        tint: .gvSky,
+                        outlierKey: "floors_up"
                     ),
                     ValueItem(
                         label: "Floors down",
                         value: Format.intText(v.floorsDown),
                         infoKey: "floors",
                         icon: "arrow.down.circle.fill",
-                        tint: .gvSky
+                        tint: .gvSky,
+                        outlierKey: "floors_down"
                     ),
                     ValueItem(
                         label: "Body Battery high",
@@ -831,7 +1201,7 @@ struct CurrentValuesView: View {
                         infoKey: "bmi",
                         icon: "scalemass.fill",
                         tint: .gvViolet,
-                        caption: latestWeight == nil ? "No weigh-in yet" : "From latest weigh-in"
+                        caption: weightBodyCaption ?? "No weigh-in yet"
                     ),
                     ValueItem(
                         label: "Fitness age",

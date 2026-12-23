@@ -1,0 +1,11 @@
+[Unit]
+Description=Garmin Vitals — daily backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=300
+Unit=garmin-vitals-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -84,6 +84,8 @@ TREND_FOCUS: dict[str, dict[str, Any]] = {
             "sleep_avg_hrv",
             "sleep_avg_respiration",
             "sleep_bb_change",
+            "nap_count",
+            "nap_total_sec",
             "hrv_last_night_avg",
             "resting_hr",
             "training_readiness",
@@ -139,6 +141,17 @@ TREND_FOCUS: dict[str, dict[str, Any]] = {
     "weight": {
         "title": "Weight & Body Composition",
         "fields": ("weight_kg", "bmi", "body_fat_pct"),
+    },
+    "environment": {
+        "title": "Environment & Air Quality",
+        "fields": (
+            "stress_avg",
+            "resting_hr",
+            "sleep_score",
+            "hrv_last_night_avg",
+            "training_readiness",
+            "steps",
+        ),
     },
 }
 
@@ -196,6 +209,8 @@ CURRENT_FOCUS: dict[str, dict[str, Any]] = {
             "sleep_spo2",
             "skin_temp_c",
             "sleep_bb_change",
+            "nap_count",
+            "nap_total_sec",
             "hrv_status",
         ),
     },
@@ -249,6 +264,8 @@ AVERAGE_SLEEP_FIELDS: tuple[str, ...] = (
     "sleep_avg_respiration",
     "sleep_spo2",
     "sleep_bb_change",
+    "nap_count",
+    "nap_total_sec",
     "hrv_status",
     "hrv_last_night_avg",
     "hrv_weekly_avg",
@@ -391,7 +408,38 @@ def _interval_row(days: int) -> dict[str, Any] | None:
     return None
 
 
-def build_payload(scope: str, focus: str, days: int, activity_id: str | None = None) -> tuple[dict[str, Any], str, dict[str, Any]]:
+def _current_window(days: int, anchor_date: str | None) -> tuple[list[dict[str, Any]], str, str, str]:
+    """Window for the Current Values scope, optionally anchored to a historical day."""
+    if not anchor_date:
+        rows, start, end, _ = _window(days)
+        return rows, start, end, "latest readings + last 14 days"
+    try:
+        anchor_day = date.fromisoformat(anchor_date.strip())
+    except ValueError as exc:
+        raise InsightAnalysisError("date must be YYYY-MM-DD.", 400) from exc
+    anchor = anchor_day.isoformat()
+    all_rows = db.get_daily_vitals(0)
+    eligible = [row for row in all_rows if str(row.get("date") or "") <= anchor]
+    if not eligible:
+        return [], anchor, anchor, f"no readings on or before {anchor}"
+    if days <= 0 or days >= 3650:
+        rows = eligible
+        start = str(rows[0]["date"])
+        label = f"archive through {anchor}"
+    else:
+        start = (anchor_day - timedelta(days=days - 1)).isoformat()
+        rows = [row for row in eligible if str(row.get("date") or "") >= start]
+        label = f"readings as of {anchor} + prior {days} days"
+    return rows, start, anchor, label
+
+
+def build_payload(
+    scope: str,
+    focus: str,
+    days: int,
+    activity_id: str | None = None,
+    anchor_date: str | None = None,
+) -> tuple[dict[str, Any], str, dict[str, Any]]:
     """Return ``(payload, title, window)`` for the requested analysis scope."""
     scope = (scope or "trend").strip().lower()
     focus = (focus or "all").strip().lower()
@@ -411,6 +459,73 @@ def build_payload(scope: str, focus: str, days: int, activity_id: str | None = N
                 "notes": "Weigh-ins come from Garmin Connect scale entries or manual logs; sparse datasets are expected.",
             }
             return payload, title, window
+        if focus == "environment":
+            from . import environment  # local import; environment only depends on db/config
+
+            env = environment.get_environment(days=days if days else 400)
+            env_rows = env.get("days") or []
+            environment_daily = []
+            for row in env_rows:
+                compact = {
+                    key: row.get(key)
+                    for key in (
+                        "date",
+                        "temp_max_c",
+                        "temp_min_c",
+                        "apparent_temp_mean_c",
+                        "humidity_mean",
+                        "precip_mm",
+                        "wind_max_kmh",
+                        "pm25",
+                        "us_aqi",
+                        "european_aqi",
+                        "pollen_index",
+                        "stress_avg",
+                        "resting_hr",
+                        "sleep_score",
+                        "hrv_last_night_avg",
+                        "training_readiness",
+                    )
+                    if row.get(key) is not None
+                }
+                environment_daily.append(compact)
+            activity_weather = []
+            for activity in (env.get("activity_weather") or [])[:10]:
+                weather = activity.get("weather") or {}
+                activity_weather.append(
+                    {
+                        "date": activity.get("date"),
+                        "name": activity.get("name"),
+                        "type": activity.get("activity_type"),
+                        "avg_pace_sec_per_km": activity.get("avg_pace_sec_per_km"),
+                        **{
+                            key: weather.get(key)
+                            for key in (
+                                "temperature_c",
+                                "apparent_temperature_c",
+                                "humidity_pct",
+                                "pm25",
+                                "us_aqi",
+                                "pollen_index",
+                                "heat_penalty_pct",
+                                "adjusted_pace_sec_per_km",
+                            )
+                            if weather.get(key) is not None
+                        },
+                    }
+                )
+            payload = {
+                "scope": "trend",
+                "focus": meta["title"],
+                "data_window": {**window, "days_recorded": len(env_rows)},
+                "location": (env.get("location") or {}).get("name"),
+                "environment_daily": environment_daily,
+                "correlations": env.get("correlations") or [],
+                "activity_weather": activity_weather,
+                "pollen_note": env.get("pollen_note"),
+                "notes": "pm25 is daily mean µg/m³; us_aqi/european_aqi are daily max values; pollen_index may be null outside Europe. Heat-adjusted pace is a first-order estimate for walking/running from feels-like temperature (~0.35%/°C above 12°C, capped at 12%). Correlations are exploratory, not causal, and not medical advice.",
+            }
+            return payload, title, window
         payload = {
             "scope": "trend",
             "focus": meta["title"],
@@ -418,6 +533,9 @@ def build_payload(scope: str, focus: str, days: int, activity_id: str | None = N
             "daily_vitals": _columnar(rows, meta["fields"]),
             "notes": "daily_vitals is columnar: dates[i] aligns with every column array at index i; null = not recorded.",
         }
+        if focus in {"sleep_stages", "sleep_readiness"}:
+            payload["naps"] = evaluator._compact_naps(start, end)
+            payload["notes"] += " naps lists individual daytime naps in the window; they are separate from overnight sleep metrics."
         return payload, title, window
 
     if scope == "averages":
@@ -444,15 +562,16 @@ def build_payload(scope: str, focus: str, days: int, activity_id: str | None = N
             "data_window": window,
             "interval_averages": compact_interval,
             "daily_vitals": _columnar(rows, AVERAGE_SLEEP_FIELDS),
-            "notes": "interval_averages is computed over recorded nights/days; daily_vitals shows each day in the interval (columnar, null = not recorded).",
+            "naps": evaluator._compact_naps(start, end),
+            "notes": "interval_averages is computed over recorded nights/days; daily_vitals shows each day in the interval (columnar, null = not recorded). naps lists individual daytime naps separately from overnight sleep.",
         }
         return payload, title, window
 
     if scope == "current":
         meta = CURRENT_FOCUS.get(focus, CURRENT_FOCUS["recovery"])
-        rows, start, end, label = _window(14)
+        rows, start, end, label = _current_window(14, anchor_date)
         latest = _compact_row(rows[-1] if rows else None)
-        window = {"start_date": start, "end_date": end, "days_recorded": len(rows), "label": "latest readings + last 14 days"}
+        window = {"start_date": start, "end_date": end, "days_recorded": len(rows), "label": label}
         title = f"Current Values · {meta['title']}"
         payload: dict[str, Any] = {
             "scope": "current",
@@ -461,10 +580,20 @@ def build_payload(scope: str, focus: str, days: int, activity_id: str | None = N
             "latest_day": latest,
             "daily_vitals": _columnar(rows, meta["fields"]),
         }
+        if anchor_date and anchor_date.strip():
+            payload["as_of"] = end
         if focus == "cardio":
-            payload["body_composition"] = _compact_weigh_ins()
+            payload["body_composition"] = _compact_weigh_ins(end=end if anchor_date else None)
+        if focus == "sleep":
+            payload["naps"] = evaluator._compact_naps(start, end)
         if focus == "activity":
-            recent = [_compact_activity(row) for row in db.get_recent_activities(8)]
+            activities = db.get_recent_activities(2000)
+            if anchor_date:
+                activities = [
+                    row for row in activities
+                    if str(row.get("date") or row.get("start_time") or "")[:10] <= end
+                ]
+            recent = [_compact_activity(row) for row in activities[:8]]
             payload["recent_activities"] = recent
         return payload, title, window
 
@@ -482,6 +611,7 @@ def build_payload(scope: str, focus: str, days: int, activity_id: str | None = N
             "averages_by_interval": evaluator._compact_averages(),
         }
         return payload, "History & Records · All-Time Archive", window
+
 
     if scope == "activity":
         if not activity_id:
@@ -528,8 +658,14 @@ def _as_text_list(value: Any, limit: int = 6) -> list[str]:
     return items[:limit]
 
 
-def analyze(scope: str, focus: str = "all", days: int = 0, activity_id: str | None = None) -> dict[str, Any]:
-    payload, title, window = build_payload(scope, focus, days, activity_id)
+def analyze(
+    scope: str,
+    focus: str = "all",
+    days: int = 0,
+    activity_id: str | None = None,
+    date: str | None = None,
+) -> dict[str, Any]:
+    payload, title, window = build_payload(scope, focus, days, activity_id, anchor_date=date)
     payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     user_prompt = (
         f"Analyze this data for the user ({title}) with only the JSON payload below. "

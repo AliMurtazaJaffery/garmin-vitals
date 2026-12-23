@@ -55,7 +55,7 @@ CHAT_SYSTEM_PROMPT = """You are Garmin Vitals, a grounded recovery and energy as
 You receive a JSON snapshot of the user's own local archive for {window} (ending {today}) — daily vitals, every activity and note in that window, all-time body composition, personal records, race predictions, interval averages and archive totals, plus optionally their latest AI recovery brief — followed by the conversation. Follow these rules strictly:
 - Use ONLY the facts in the health data snapshot and the conversation. Never invent numbers, dates, activities, notes, or trends.
 - Ground your answer in the user's actual numbers and dates. Cite specific values (for example HRV, resting HR, sleep score/hours, Body Battery, stress, steps, training readiness, activities) when relevant.
-- The daily_vitals section is columnar: dates is the ordered list of days and every array in columns aligns with dates by index. null means that metric was not recorded that day; never treat missing as zero. stats gives count/average/min/max/first/last per column. activities lists every session in the window; body_composition, personal_records, race_predictions, averages_by_interval and archive_totals are all-time context — use them when relevant.
+- The daily_vitals section is columnar: dates is the ordered list of days and every array in columns aligns with dates by index. null means that metric was not recorded that day; never treat missing as zero. stats gives count/average/min/max/first/last per column. naps lists individual recorded daytime naps in the window (times, duration_min, source, feedback); nap_count/nap_total_sec in daily_vitals are per-day aggregates and naps are separate from overnight sleep (Garmin's sleep duration/score/stages exclude naps). activities lists every session in the window; body_composition, personal_records, race_predictions, averages_by_interval and archive_totals are all-time context — use them when relevant.
 - If the snapshot does not contain what the user asks about (for example a period outside data_window), say what window is included and suggest naming a period explicitly (for example "in September 2026", "last 60 days", "all time") or changing the AI context tabs.
 - Be concise, warm, and practical: focus on training, focus/work and recovery choices. Default to under 180 words unless the user asks for more detail. For whole-archive questions give a structured but compact answer.
 - Write plain text with short paragraphs or simple "- " bullet lines. Do not use markdown tables, headings, or code blocks.
@@ -266,13 +266,29 @@ def fetch_usage_cached(api_key: str, base_url: str, *, force: bool = False, time
 # ---------------------------------------------------------------------------
 
 
+def _filter_hidden_models(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Apply the optional OPENCODE_HIDDEN_MODELS allow/deny list to the picker."""
+    hidden = {m.strip().lower() for m in get_settings().opencode_hidden_models if m and m.strip()}
+    if not hidden:
+        return models
+    visible = [model for model in models if str(model.get("id", "")).strip().lower() not in hidden]
+    if not visible:
+        logger.warning("OPENCODE_HIDDEN_MODELS hides every model; ignoring the filter")
+        return models
+    return visible
+
+
 def fetch_models(*, force: bool = False) -> dict[str, Any]:
-    """Return ``{models: [...], fallback: bool, default: str}`` for the model picker."""
+    """Return ``{models: [...], fallback: bool, default: str}`` for the model picker.
+
+    Models listed in the local ``OPENCODE_HIDDEN_MODELS`` env variable are
+    omitted from the returned list (and therefore from the app's dropdown).
+    """
     global _models_cache
     now = time.time()
     with _models_lock:
         if _models_cache and not force and now - _models_cache[0] < MODELS_CACHE_TTL:
-            return {"models": _models_cache[1], "fallback": False, "default_model": DEFAULT_MODEL}
+            return {"models": _filter_hidden_models(_models_cache[1]), "fallback": False, "default_model": DEFAULT_MODEL}
 
     url = f"{_base_url()}/v1/models"
     try:
@@ -284,8 +300,8 @@ def fetch_models(*, force: bool = False) -> dict[str, Any]:
         logger.warning("Could not fetch OpenCode Go models: %s", exc)
         with _models_lock:
             if _models_cache:
-                return {"models": _models_cache[1], "fallback": False, "default_model": DEFAULT_MODEL}
-        return {"models": _FALLBACK_MODELS, "fallback": True, "default_model": DEFAULT_MODEL}
+                return {"models": _filter_hidden_models(_models_cache[1]), "fallback": False, "default_model": DEFAULT_MODEL}
+        return {"models": _filter_hidden_models(_FALLBACK_MODELS), "fallback": True, "default_model": DEFAULT_MODEL}
 
     raw_models = payload.get("data") if isinstance(payload, dict) else None
     models: list[dict[str, Any]] = []
@@ -313,11 +329,11 @@ def fetch_models(*, force: bool = False) -> dict[str, Any]:
                 }
             )
     if not models:
-        return {"models": _FALLBACK_MODELS, "fallback": True, "default_model": DEFAULT_MODEL}
+        return {"models": _filter_hidden_models(_FALLBACK_MODELS), "fallback": True, "default_model": DEFAULT_MODEL}
 
     with _models_lock:
         _models_cache = (now, models)
-    return {"models": models, "fallback": False, "default_model": DEFAULT_MODEL}
+    return {"models": _filter_hidden_models(models), "fallback": False, "default_model": DEFAULT_MODEL}
 
 
 # ---------------------------------------------------------------------------

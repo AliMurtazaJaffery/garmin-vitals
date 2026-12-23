@@ -69,6 +69,9 @@ struct DailyVitals: Codable, Identifiable, Sendable {
     let sleepSpo2: Double?
     let skinTempC: Double?
     let sleepBbChange: Int?
+    let napCount: Int?
+    let napTotalSec: Int?
+    let naps: [NapRecord]?
     let hrvFiveMinHigh: Double?
     let hrvBaselineLow: Double?
     let hrvBaselineHigh: Double?
@@ -85,6 +88,83 @@ struct DailyVitals: Codable, Identifiable, Sendable {
     let syncedAt: String?
 
     var id: String { date }
+}
+
+struct NapRecord: Codable, Identifiable, Sendable {
+    let napId: String
+    let calendarDate: String?
+    let startGmt: String?
+    let endGmt: String?
+    let startLocal: String?
+    let endLocal: String?
+    let startOffsetMin: Int?
+    let endOffsetMin: Int?
+    let durationSec: Int?
+    let feedback: String?
+    let source: Int?
+    let sourceLabel: String?
+    let rawJson: String?
+    let syncedAt: String?
+
+    var id: String { napId }
+
+    var startClock: String {
+        Format.timeOfDay(fromISO: startLocal) ?? Format.timeOfDay(fromISO: startGmt) ?? "—"
+    }
+
+    var endClock: String {
+        Format.timeOfDay(fromISO: endLocal) ?? Format.timeOfDay(fromISO: endGmt) ?? "—"
+    }
+
+    var durationText: String {
+        guard let durationSec, durationSec > 0 else { return "—" }
+        return Format.compactDuration(seconds: durationSec)
+    }
+
+    var sourceText: String {
+        if let sourceLabel, !sourceLabel.isEmpty { return sourceLabel }
+        switch source {
+        case 0: return "Auto-detected"
+        case 1: return "Garmin Connect"
+        case 2: return "Manual"
+        default: return "Nap"
+        }
+    }
+
+    /// Humanize Garmin's concatenated nap feedback tokens (e.g.
+    /// `LATE_TIMING_IDEAL_DURATION_LOW_NEED` -> "Late timing · Ideal duration · Low need").
+    var feedbackText: String? {
+        guard let feedback, !feedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        if feedback.contains(" ") { return Format.displayCode(feedback) }
+        let known: [(String, String)] = [
+            ("LATE_TIMING", "Late timing"),
+            ("EARLY_TIMING", "Early timing"),
+            ("IDEAL_TIMING", "Ideal timing"),
+            ("IDEAL_DURATION", "Ideal duration"),
+            ("SHORT_DURATION", "Short duration"),
+            ("LONG_DURATION", "Long duration"),
+            ("LOW_NEED", "Low need"),
+            ("HIGH_NEED", "High need"),
+            ("NO_FEEDBACK", "No feedback"),
+        ]
+        var remaining = feedback.uppercased()
+        var parts: [String] = []
+        for (token, label) in known where remaining.contains(token) {
+            parts.append(label)
+            remaining = remaining.replacingOccurrences(of: token, with: "")
+        }
+        let leftovers = remaining
+            .split(separator: "_")
+            .map { String($0).lowercased() }
+            .filter { !$0.isEmpty }
+        if !leftovers.isEmpty {
+            let text = leftovers.joined(separator: " ")
+            parts.append(text.prefix(1).uppercased() + text.dropFirst())
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 }
 
 struct ActivityRecord: Codable, Identifiable, Sendable {
@@ -160,6 +240,9 @@ struct ArchiveSummary: Codable, Sendable {
     let totalCaloriesTotal: Double?
     let totalSleepSec: Double?
     let sleepNights: Int?
+    let totalNaps: Int?
+    let totalNapSec: Double?
+    let napDays: Int?
     let readinessDays: Int?
     let vo2Days: Int?
     let hrvDays: Int?
@@ -201,6 +284,25 @@ struct IntervalAverages: Codable, Identifiable, Sendable {
     let avgSleepAvgHrv: Double?
     let avgSleepAvgRespiration: Double?
     let avgSleepBbChange: Double?
+    let napDays: Int?
+    let avgNapDurationSec: Double?
+    let avgNapCount: Double?
+    let totalNaps: Int?
+    let totalNapSec: Int?
+    /// Days in the interval with overnight sleep or naps.
+    let totalSleepDays: Int?
+    /// Average total sleep per sleep day: overnight sleep + naps (seconds).
+    let avgTotalSleepSec: Double?
+    /// Average overnight component of total sleep per sleep day (seconds).
+    let avgTotalNightSleepSec: Double?
+    /// Average nap component of total sleep per sleep day (seconds).
+    let avgTotalNapSec: Double?
+    /// Accumulated overnight sleep across recorded nights (seconds).
+    let totalNightSleepSec: Int?
+    /// Accumulated sleep including daytime naps (seconds).
+    let totalSleepSec: Int?
+    /// Accumulated Garmin daytime sleep need across the window (seconds).
+    let totalSleepNeedSec: Int?
     let avgHrvLastNight: Double?
     let avgHrvWeekly: Double?
     let avgRestingHr: Double?
@@ -222,6 +324,39 @@ struct AveragesResponse: Codable, Sendable {
     let intervals: [IntervalAverages]
 }
 
+// MARK: - Personal baselines (outlier detection)
+
+struct MetricBaseline: Codable, Sendable {
+    let value: Double?
+    let date: String?
+    let label: String?
+    let unit: String?
+    let kind: String?
+    let digits: Int?
+    let direction: String?
+    let status: String?
+    let isOutlier: Bool?
+    let side: String?
+    let median: Double?
+    let usualLow: Double?
+    let usualHigh: Double?
+    let percentile: Double?
+    let robustZ: Double?
+    let sampleCount: Int?
+    let windowStart: String?
+    let windowEnd: String?
+}
+
+struct BaselinesResponse: Codable, Sendable {
+    let asOf: String?
+    let windowDays: Int?
+    let minSamples: Int?
+    let zThreshold: Double?
+    let percentileLow: Double?
+    let percentileHigh: Double?
+    let metrics: [String: MetricBaseline]?
+}
+
 // MARK: - Activity analysis
 
 struct ActivityAnalysisRequest: Encodable, Sendable {
@@ -241,6 +376,230 @@ struct ActivityAnalysisResponse: Codable, Sendable {
     let analysis: ActivityAnalysisContent?
     let provider: String?
     let model: String?
+}
+
+// MARK: - Activity detail (route map, splits, HR zones, weather) & best efforts
+
+struct ActivitySplit: Codable, Identifiable, Sendable {
+    let index: Int
+    let distanceM: Double?
+    let durationSec: Double?
+    let movingDurationSec: Double?
+    let paceSecPerKm: Double?
+    let speedMps: Double?
+    let avgHr: Int?
+    let maxHr: Int?
+    let elevationGainM: Double?
+    let elevationLossM: Double?
+    let calories: Double?
+    let avgTempC: Double?
+    let cadence: Double?
+    let powerW: Double?
+
+    var id: Int { index }
+}
+
+struct ActivityHRZone: Codable, Identifiable, Sendable {
+    let zone: Int
+    let label: String?
+    let lowBpm: Int?
+    let highBpm: Int?
+    let seconds: Double?
+    let percent: Double?
+
+    var id: Int { zone }
+}
+
+struct ActivityWeather: Codable, Sendable {
+    let temperatureC: Double?
+    let apparentTemperatureC: Double?
+    let humidityPct: Double?
+    let windSpeedKmh: Double?
+    let precipitationMm: Double?
+    let weatherCode: Int?
+    let condition: String?
+    let pm25: Double?
+    let pm10: Double?
+    let usAqi: Double?
+    let europeanAqi: Double?
+    let pollenIndex: Double?
+    let heatPenaltyPct: Double?
+    let adjustedPaceSecPerKm: Double?
+    let fetchedAt: String?
+}
+
+struct ActivityDetailResponse: Codable, Sendable {
+    let activity: ActivityRecord
+    let splits: [ActivitySplit]
+    let hrZones: [ActivityHRZone]
+    let track: [[Double]]
+    let weather: ActivityWeather?
+    let detailsSyncedAt: String?
+    let weatherSyncedAt: String?
+    let hasDetails: Bool?
+    let hasTrack: Bool?
+}
+
+struct ActivityDetailsSyncResponse: Codable, Sendable {
+    let synced: Int?
+    let skipped: Int?
+    let failed: [String]?
+    let total: Int?
+    let syncedAt: String?
+}
+
+struct BestEffortEntry: Codable, Sendable {
+    let timeSec: Double?
+    let paceSecPerKm: Double?
+    let activityId: String?
+    let activityName: String?
+    let activityType: String?
+    let date: String?
+}
+
+struct BestEffortTarget: Codable, Identifiable, Sendable {
+    let key: String
+    let label: String
+    let distanceM: Double?
+    let allTime: BestEffortEntry?
+    let recent: BestEffortEntry?
+
+    var id: String { key }
+}
+
+struct BestEffortsResponse: Codable, Sendable {
+    let generatedAt: String?
+    let targets: [BestEffortTarget]
+    let source: String?
+    let recentDays: Int?
+    let runningActivities: Int?
+    let activitiesWithSplits: Int?
+}
+
+// MARK: - Environment context (Open-Meteo weather, air quality, pollen)
+
+struct EnvironmentLocation: Codable, Sendable {
+    let latitude: Double?
+    let longitude: Double?
+    let name: String?
+    let source: String?
+    let timezone: String?
+    let resolvedAt: String?
+}
+
+struct EnvironmentLocationResult: Codable, Identifiable, Sendable {
+    let name: String
+    let admin1: String?
+    let country: String?
+    let latitude: Double
+    let longitude: Double
+    let timezone: String?
+    let label: String?
+
+    var id: String { "\(latitude),\(longitude)" }
+}
+
+struct EnvironmentLocationSearchResponse: Codable, Sendable {
+    let query: String?
+    let results: [EnvironmentLocationResult]
+}
+
+struct EnvironmentLocationResponse: Codable, Sendable {
+    let location: EnvironmentLocation?
+}
+
+struct EnvironmentLocationRequest: Encodable, Sendable {
+    let city: String?
+    let latitude: Double?
+    let longitude: Double?
+    let name: String?
+}
+
+struct EnvironmentDay: Codable, Identifiable, Sendable {
+    let date: String
+    let tempMeanC: Double?
+    let tempMaxC: Double?
+    let tempMinC: Double?
+    let apparentTempMeanC: Double?
+    let humidityMean: Double?
+    let precipMm: Double?
+    let windMaxKmh: Double?
+    let weatherCode: Int?
+    let pm25: Double?
+    let pm10: Double?
+    let europeanAqi: Double?
+    let usAqi: Double?
+    let pollenIndex: Double?
+    let pollen: [String: Double]?
+    // Joined from daily vitals for the same day
+    let stressAvg: Int?
+    let restingHr: Int?
+    let sleepScore: Int?
+    let hrvLastNightAvg: Double?
+    let trainingReadiness: Int?
+    let steps: Int?
+
+    var id: String { date }
+}
+
+struct EnvironmentCorrelation: Codable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let envKey: String?
+    let envLabel: String?
+    let healthKey: String?
+    let healthLabel: String?
+    let r: Double?
+    let n: Int?
+    let strength: String?
+    let highAvg: Double?
+    let lowAvg: Double?
+    let highEnvAvg: Double?
+    let lowEnvAvg: Double?
+    let text: String?
+}
+
+struct ActivityWeatherContext: Codable, Identifiable, Sendable {
+    let activityId: String
+    let name: String?
+    let date: String?
+    let activityType: String?
+    let categoryKey: String?
+    let distanceM: Double?
+    let durationSec: Double?
+    let avgPaceSecPerKm: Double?
+    let weather: ActivityWeather?
+
+    var id: String { activityId }
+}
+
+struct EnvironmentCoverage: Codable, Sendable {
+    let daysCount: Int?
+    let firstDate: String?
+    let lastDate: String?
+    let fetchedAt: String?
+}
+
+struct EnvironmentResponse: Codable, Sendable {
+    let location: EnvironmentLocation?
+    let latest: EnvironmentDay?
+    let days: [EnvironmentDay]?
+    let correlations: [EnvironmentCorrelation]?
+    let pollenAvailable: Bool?
+    let pollenNote: String?
+    let activityWeather: [ActivityWeatherContext]?
+    let coverage: EnvironmentCoverage?
+}
+
+struct EnvironmentSyncResponse: Codable, Sendable {
+    let daysSynced: Int?
+    let firstDate: String?
+    let lastDate: String?
+    let activitiesUpdated: Int?
+    let location: EnvironmentLocation?
+    let pollenAvailable: Bool?
+    let warnings: [String]?
+    let syncedAt: String?
 }
 
 /// Canonical activity categories shared with the backend (`activity_analysis.py`).
@@ -296,6 +655,7 @@ struct InsightAnalysisRequest: Encodable, Sendable {
     let focus: String
     let days: Int
     let activityId: String?
+    let date: String?
 }
 
 struct InsightAnalysisResponse: Codable, Sendable {
@@ -315,6 +675,8 @@ struct AnalysisTarget: Identifiable, Equatable {
     let focus: String
     let days: Int
     let activityId: String?
+    /// For `current` scope: anchor the 14-day context to this recorded day.
+    let date: String?
     let title: String
     let subtitle: String?
 
@@ -323,6 +685,7 @@ struct AnalysisTarget: Identifiable, Equatable {
         focus: String,
         days: Int,
         activityId: String? = nil,
+        date: String? = nil,
         title: String,
         subtitle: String? = nil
     ) {
@@ -330,12 +693,13 @@ struct AnalysisTarget: Identifiable, Equatable {
         self.focus = focus
         self.days = days
         self.activityId = activityId
+        self.date = date
         self.title = title
         self.subtitle = subtitle
     }
 
     var cacheKey: String {
-        "\(scope)|\(focus)|\(days)|\(activityId ?? "")"
+        "\(scope)|\(focus)|\(days)|\(activityId ?? "")|\(date ?? "")"
     }
 }
 
@@ -409,6 +773,10 @@ struct SyncResponse: Codable, Sendable {
     let syncedAt: String
     let syncedWeighIns: Int?
     let syncedPersonalRecords: Int?
+    let syncedActivityDetails: Int?
+    let syncedEnvironmentDays: Int?
+    let syncedNaps: Int?
+    let syncedNapDays: Int?
     let full: Bool?
     let historyStart: String?
     let historyEnd: String?

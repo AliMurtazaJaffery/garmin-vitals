@@ -1,26 +1,44 @@
-"""FastAPI JSON API for the Garmin Vitals macOS desktop app.
+"""FastAPI JSON API for Garmin Vitals + mobile PWA front end.
 
 Run from ``backend/``::
 
     uvicorn app.main:app --reload
 
 Bind address comes from ``HOST`` / ``PORT`` in the repo-root ``.env``
-(default ``127.0.0.1:8000``). The macOS menu bar app and dashboard talk to this
-local API; there is no browser front end.
+(default ``127.0.0.1:8000``). The macOS menu bar app talks to this local API.
+A mobile-first installable PWA is served at ``/app/`` (and ``/`` redirects
+there) so the same backend can be hosted on an always-on home server / free VM
+and added to an iPhone Home Screen. Set ``APP_ACCESS_TOKEN`` to require a bearer
+token on non-loopback ``/api/*`` calls when exposing the server through
+Tailscale or another private tunnel.
 """
 
 from __future__ import annotations
 
+import hmac
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import activity_analysis, chat, db, evaluator, garmin_auth, garmin_sync, insight_analysis
+from . import (
+    activity_analysis,
+    activity_details,
+    baselines,
+    chat,
+    db,
+    environment,
+    evaluator,
+    garmin_auth,
+    garmin_sync,
+    insight_analysis,
+)
 from .config import get_settings
 
 logger = logging.getLogger("garmin_vitals")
@@ -47,6 +65,37 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Garmin Vitals", version="1.0.0", lifespan=lifespan)
 
 _settings = get_settings()
+
+
+@app.middleware("http")
+async def access_token_guard(request: Request, call_next):
+    """Optional bearer-token gate for non-loopback API access.
+
+    When ``APP_ACCESS_TOKEN`` is set in ``.env``, API calls arriving from another
+    machine (e.g. through ``tailscale serve``) must send
+    ``Authorization: Bearer <token>``, ``X-App-Token: <token>`` or ``?token=``.
+    Loopback calls (local macOS app, scripts inside the server container) stay
+    open. The static PWA shell loads without a token and prompts for one when
+    the API returns 401.
+    """
+    token = get_settings().app_access_token
+    if not token or not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    client_host = request.client.host if request.client else ""
+    if client_host in ("127.0.0.1", "::1", "localhost", "testclient"):
+        return await call_next(request)
+    supplied = ""
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        supplied = auth[7:].strip()
+    if not supplied:
+        supplied = (request.headers.get("x-app-token") or request.query_params.get("token") or "").strip()
+    if not supplied or not hmac.compare_digest(supplied, token):
+        detail = "Access token required." if not supplied else "Invalid access token."
+        return JSONResponse({"detail": detail}, status_code=401)
+    return await call_next(request)
+
+
 _origins = list(_settings.cors_origins)
 _allow_all = "*" in _origins
 app.add_middleware(
@@ -102,6 +151,7 @@ class InsightAnalysisRequest(BaseModel):
     focus: str = Field(default="all", max_length=48)
     days: int = Field(default=0, ge=0, le=3650)
     activity_id: str | None = Field(default=None, max_length=64)
+    date: str | None = Field(default=None, max_length=10)
 
 
 class NoteCreate(BaseModel):
@@ -163,10 +213,42 @@ def history(days: int = Query(default=14, ge=0, le=3650)) -> list[dict]:
     return db.get_daily_vitals(days)
 
 
+@app.get("/api/naps")
+def naps(days: int = Query(default=14, ge=0, le=3650)) -> list[dict]:
+    """Recorded naps ascending by day/start (``days=0`` returns all stored naps)."""
+    return db.get_naps(days)
+
+
 @app.get("/api/activities")
 def activities(limit: int = Query(default=50, ge=1, le=2000)) -> list[dict]:
     """Recent activities ordered descending by start_time."""
     return db.get_recent_activities(limit)
+
+
+@app.get("/api/activities/best-efforts")
+def activity_best_efforts() -> dict:
+    """Fastest 1 km / 5 km / 10 km / half marathon / marathon from recorded laps."""
+    return activity_details.compute_best_efforts()
+
+
+@app.post("/api/activities/details/sync")
+def sync_activity_details(force: bool = Query(default=False)) -> dict:
+    """Fetch per-activity splits, HR zones and GPS tracks for activities missing them."""
+    try:
+        return activity_details.sync_activity_details(force=force)
+    except garmin_sync.GarminAuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except activity_details.ActivityDetailsError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.get("/api/activities/{activity_id}")
+def activity_detail(activity_id: str) -> dict:
+    """One activity with its GPS track, splits/laps, HR zones and weather context."""
+    try:
+        return activity_details.get_activity_detail(activity_id)
+    except activity_details.ActivityDetailsError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @app.post("/api/activities/analyze")
@@ -187,6 +269,7 @@ def analyze_insight(req: InsightAnalysisRequest) -> dict:
             req.focus,
             req.days,
             activity_id=req.activity_id,
+            date=req.date,
         )
     except insight_analysis.InsightAnalysisError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -198,10 +281,99 @@ def insights() -> dict:
     return db.get_insights()
 
 
+@app.get("/api/baselines")
+def baselines_overview(date: str | None = Query(default=None, max_length=10)) -> dict:
+    """Personal 90-day baselines and outlier flags for the latest readings."""
+    try:
+        return baselines.compute_baselines(as_of=date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/api/averages")
 def averages() -> dict:
-    """Average sleep/health metrics per interval (7D, 14D, 30D, 60D, 90D, 6M, 1Y, All)."""
+    """Average sleep/health metrics per interval (3D, 7D, 14D, 30D, 60D, 90D, 6M, 1Y, All)."""
     return db.get_interval_averages()
+
+
+class EnvironmentLocationRequest(BaseModel):
+    city: str | None = Field(default=None, max_length=120)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    name: str | None = Field(default=None, max_length=120)
+
+
+@app.get("/api/environment")
+def environment_overview(days: int = Query(default=400, ge=1, le=3650)) -> dict:
+    """Daily weather, air quality (PM2.5 / AQI) and pollen context joined with vitals.
+
+    Also returns correlations (e.g. pollen vs stress, PM2.5 vs stress) and
+    per-activity conditions with a heat-adjusted pace for runs/walks.
+    """
+    return environment.get_environment(days=days)
+
+
+@app.get("/api/environment/location/search")
+def environment_location_search(q: str = Query(min_length=1, max_length=120)) -> dict:
+    """Search cities for the weather/air location picker (Open-Meteo geocoding)."""
+    try:
+        return {"query": q, "results": environment.search_locations(q, limit=6)}
+    except environment.EnvironmentSyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.put("/api/environment/location")
+def environment_location_set(req: EnvironmentLocationRequest) -> dict:
+    """Set the weather/air location explicitly (city name or lat/lon).
+
+    Choosing a location overrides the automatic IP-based detection. Existing
+    daily environment rows are cleared; run POST /api/environment/sync afterwards
+    (the app does this automatically) to refill them for the new place.
+    """
+    try:
+        if req.city and req.city.strip():
+            location = environment.set_user_location_city(req.city.strip())
+        elif req.latitude is not None and req.longitude is not None:
+            location = environment.set_user_location(req.latitude, req.longitude, req.name)
+        else:
+            raise HTTPException(status_code=400, detail="Provide either 'city' or both 'latitude' and 'longitude'.")
+        return {"location": location}
+    except environment.EnvironmentSyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.delete("/api/environment/location")
+def environment_location_reset() -> dict:
+    """Forget the chosen/auto location and auto-detect again (IP, then activity GPS)."""
+    try:
+        return {"location": environment.reset_location()}
+    except environment.EnvironmentSyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/environment/sync")
+def environment_sync(
+    days: int | None = Query(default=None, ge=1, le=3650),
+    start: str | None = Query(default=None, max_length=10),
+    end: str | None = Query(default=None, max_length=10),
+    refresh_location: bool = Query(default=False),
+    force: bool = Query(default=False),
+) -> dict:
+    """Refresh Open-Meteo weather, air quality and pollen data (free, no API key).
+
+    ``refresh_location=true`` re-detects the automatic IP location now;
+    ``force=true`` also refreshes per-activity weather conditions.
+    """
+    try:
+        return environment.sync_environment(
+            start_date=start,
+            end_date=end,
+            days=days,
+            force=force,
+            refresh_location=refresh_location,
+        )
+    except environment.EnvironmentSyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @app.get("/api/garmin/status")
@@ -344,6 +516,21 @@ def chat_stream(req: ChatRequest):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Mobile PWA (static shell served from /app/)
+# ---------------------------------------------------------------------------
+
+PWA_DIR = Path(__file__).resolve().parent / "pwa"
+if PWA_DIR.is_dir():
+    app.mount("/app", StaticFiles(directory=str(PWA_DIR), html=True), name="pwa")
+
+
+@app.get("/", include_in_schema=False)
+def pwa_root():
+    """Redirect the bare server root to the installable mobile web app."""
+    return RedirectResponse(url="/app/")
 
 
 if __name__ == "__main__":  # pragma: no cover - convenience runner

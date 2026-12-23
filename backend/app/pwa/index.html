@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f14">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Vitals">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Garmin Vitals</title>
+  <link rel="manifest" href="/app/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/app/icons/icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/app/icons/icon-192.png">
+  <link rel="stylesheet" href="/app/styles.css">
+</head>
+<body>
+  <div id="app">
+    <div class="boot-screen">
+      <div class="spinner"></div>
+      <p>Loading Garmin Vitals…</p>
+    </div>
+  </div>
+  <noscript>Garmin Vitals needs JavaScript enabled.</noscript>
+  <script src="/app/js/core.js" defer></script>
+  <script src="/app/js/today-current.js" defer></script>
+  <script src="/app/js/averages-trends.js" defer></script>
+  <script src="/app/js/history-activities.js" defer></script>
+  <script src="/app/js/ai-notes-settings.js" defer></script>
+  <script src="/app/app.js" defer></script>
+</body>
+</html>

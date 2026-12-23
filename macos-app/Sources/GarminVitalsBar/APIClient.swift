@@ -150,12 +150,79 @@ final class APIClient: @unchecked Sendable {
         try await request(path: "/api/activities?limit=\(limit)")
     }
 
+    /// One activity with its GPS track, splits/laps, HR zones and weather context.
+    func fetchActivityDetail(activityId: String) async throws -> ActivityDetailResponse {
+        try await request(path: "/api/activities/\(activityId)", timeout: 25)
+    }
+
+    /// Fastest 1 km / 5 km / 10 km / half / marathon from recorded running laps.
+    func fetchBestEfforts() async throws -> BestEffortsResponse {
+        try await request(path: "/api/activities/best-efforts", timeout: 25)
+    }
+
+    /// Fetch per-activity splits, HR zones and GPS tracks from Garmin (logs in with cached tokens).
+    func syncActivityDetails(force: Bool = false) async throws -> ActivityDetailsSyncResponse {
+        try await request(
+            path: "/api/activities/details/sync?force=\(force ? "true" : "false")",
+            method: "POST",
+            timeout: 600
+        )
+    }
+
+    /// Daily weather, air quality (PM2.5/AQI), pollen and correlations (Open-Meteo).
+    func fetchEnvironment(days: Int = 400) async throws -> EnvironmentResponse {
+        try await request(path: "/api/environment?days=\(days)", timeout: 25)
+    }
+
+    /// Refresh Open-Meteo weather/air/pollen context (optionally just the last `days` days).
+    /// `refreshLocation` re-detects the automatic IP location; `force` refreshes per-activity weather too.
+    func syncEnvironment(days: Int? = nil, refreshLocation: Bool = false, force: Bool = false) async throws -> EnvironmentSyncResponse {
+        var parts: [String] = []
+        if let days { parts.append("days=\(days)") }
+        if refreshLocation { parts.append("refresh_location=true") }
+        if force { parts.append("force=true") }
+        let query = parts.isEmpty ? "" : "?" + parts.joined(separator: "&")
+        return try await request(path: "/api/environment/sync\(query)", method: "POST", timeout: 300)
+    }
+
+    /// Search cities for the environment location picker (Open-Meteo geocoding).
+    func searchEnvironmentLocations(query: String) async throws -> EnvironmentLocationSearchResponse {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? query
+        return try await request(path: "/api/environment/location/search?q=\(encoded)", timeout: 20)
+    }
+
+    /// Choose a city by name (geocoded once on the backend) as the weather/air location.
+    func setEnvironmentLocation(city: String) async throws -> EnvironmentLocationResponse {
+        let body = try encoder.encode(EnvironmentLocationRequest(city: city, latitude: nil, longitude: nil, name: nil))
+        return try await request(path: "/api/environment/location", method: "PUT", bodyData: body, timeout: 30)
+    }
+
+    /// Choose a location directly from coordinates (e.g. a search result).
+    func setEnvironmentLocation(latitude: Double, longitude: Double, name: String) async throws -> EnvironmentLocationResponse {
+        let body = try encoder.encode(EnvironmentLocationRequest(city: nil, latitude: latitude, longitude: longitude, name: name))
+        return try await request(path: "/api/environment/location", method: "PUT", bodyData: body, timeout: 30)
+    }
+
+    /// Forget the chosen location and auto-detect again (network/IP, then activity GPS).
+    func resetEnvironmentLocation() async throws -> EnvironmentLocationResponse {
+        try await request(path: "/api/environment/location", method: "DELETE", timeout: 30)
+    }
+
     func fetchInsights() async throws -> InsightsResponse {
         try await request(path: "/api/insights", timeout: 20)
     }
 
     func fetchAverages() async throws -> AveragesResponse {
         try await request(path: "/api/averages", timeout: 20)
+    }
+
+    /// Personal 90-day baselines + outlier flags for the latest readings (or a selected historical day).
+    func fetchBaselines(date: String? = nil) async throws -> BaselinesResponse {
+        var path = "/api/baselines"
+        if let date, !date.isEmpty {
+            path += "?date=\(date)"
+        }
+        return try await request(path: path, timeout: 20)
     }
 
     /// AI analysis of stored activities for one type (or "all"). Uses the saved OpenCode Go key/model.
@@ -170,9 +237,9 @@ final class APIClient: @unchecked Sendable {
     }
 
     /// Contextual AI analysis for a chart, averages card, current section, history or single activity.
-    func analyzeInsight(scope: String, focus: String, days: Int, activityId: String?) async throws -> InsightAnalysisResponse {
+    func analyzeInsight(scope: String, focus: String, days: Int, activityId: String?, date: String? = nil) async throws -> InsightAnalysisResponse {
         let body = try encoder.encode(
-            InsightAnalysisRequest(scope: scope, focus: focus, days: days, activityId: activityId)
+            InsightAnalysisRequest(scope: scope, focus: focus, days: days, activityId: activityId, date: date)
         )
         return try await request(
             path: "/api/analyze",
@@ -349,7 +416,7 @@ final class AppStore: ObservableObject {
     static let defaultBaseURL = APIClient.defaultBaseURLString
     /// Interval presets used by stock/crypto-style selectors (Trends / Averages).
     /// 3650 is the "All" sentinel (all local history).
-    static let allowedRanges = [7, 14, 30, 60, 90, 180, 365, 3650]
+    static let allowedRanges = [3, 7, 14, 30, 60, 90, 180, 365, 3650]
     static let allRangeDays = 3650
     /// Local AI context-window presets (the AI tab has its own selector).
     /// Default is the full archive; the trailing-day options narrow it.
@@ -402,6 +469,22 @@ final class AppStore: ObservableObject {
     @Published var notes: [Note] = []
     @Published var insights: InsightsResponse?
     @Published var averages: AveragesResponse?
+    @Published var baselines: BaselinesResponse?
+    /// Date-specific baseline responses for browsing historical days in Current Values.
+    @Published var baselinesByDate: [String: BaselinesResponse] = [:]
+    @Published var bestEfforts: BestEffortsResponse?
+    @Published var environment: EnvironmentResponse?
+    /// Per-activity detail cache (route map, splits, HR zones, weather), keyed by activity id.
+    @Published var activityDetails: [String: ActivityDetailResponse] = [:]
+    @Published var activityDetailLoadingId: String?
+    @Published var activityDetailErrors: [String: String] = [:]
+    @Published var isSyncingDetails = false
+    @Published var isSyncingEnvironment = false
+    /// Location picker state for the weather/air environment.
+    @Published var locationSearchResults: [EnvironmentLocationResult] = []
+    @Published var isSearchingLocation = false
+    @Published var isSettingLocation = false
+    @Published var locationSearchError: String?
     /// Cached AI activity analyses keyed by category key ("all", "running", ...).
     @Published var activityAnalyses: [String: ActivityAnalysisResponse] = [:]
     @Published var activityAnalysisLoadingKey: String?
@@ -534,6 +617,12 @@ final class AppStore: ObservableObject {
         chatModelsError = nil
         insights = nil
         averages = nil
+        baselines = nil
+        baselinesByDate = [:]
+        bestEfforts = nil
+        environment = nil
+        activityDetails = [:]
+        activityDetailErrors = [:]
         activityAnalyses = [:]
         activityAnalysisLoadingKey = nil
         activityAnalysisErrors = [:]
@@ -583,6 +672,13 @@ final class AppStore: ObservableObject {
             let (health, today, history, activities, notes, insights, averages) = try await (
                 healthTask, todayTask, historyTask, activitiesTask, notesTask, insightsTask, averagesTask
             )
+            // Context endpoints are optional so a failure never blanks the dashboard.
+            async let bestEffortsFetch = api.fetchBestEfforts()
+            async let environmentFetch = api.fetchEnvironment(days: 400)
+            async let baselinesFetch = api.fetchBaselines()
+            let bestEfforts = try? await bestEffortsFetch
+            let environment = try? await environmentFetch
+            let baselines = try? await baselinesFetch
 
             self.health = health
             self.today = today
@@ -591,6 +687,9 @@ final class AppStore: ObservableObject {
             self.notes = notes
             self.insights = insights
             self.averages = averages
+            self.baselines = baselines ?? self.baselines
+            self.bestEfforts = bestEfforts ?? self.bestEfforts
+            self.environment = environment ?? self.environment
             self.latestEvaluation = today.evaluation
             self.errorMessage = nil
             self.lastRefresh = Date()
@@ -616,11 +715,14 @@ final class AppStore: ObservableObject {
             let result = try await client.triggerSync(days: Self.quickSyncDays)
             let activities = result.syncedActivities
             let extras = (result.syncedWeighIns ?? 0) > 0 ? " · \(result.syncedWeighIns ?? 0) weigh-ins" : ""
-            statusMessage = "Synced \(result.syncedDays) days · \(activities) activities\(extras)"
+            let napExtra = (result.syncedNaps ?? 0) > 0 ? " · \(result.syncedNaps ?? 0) nap\(result.syncedNaps == 1 ? "" : "s")" : ""
+            statusMessage = "Synced \(result.syncedDays) days · \(activities) activities\(extras)\(napExtra)"
             activityAnalyses = [:]
             activityAnalysisErrors = [:]
             insightAnalyses = [:]
             insightAnalysisErrors = [:]
+            activityDetails = [:]
+            activityDetailErrors = [:]
             await refreshAll()
         } catch is CancellationError {
             return
@@ -633,6 +735,163 @@ final class AppStore: ObservableObject {
             } else {
                 errorMessage = error.errorDescription ?? error.localizedDescription
             }
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    /// Load one activity's route map, splits, HR zones and weather (cached per id).
+    func loadActivityDetail(activityId: String, force: Bool = false) async {
+        if !force, activityDetails[activityId] != nil { return }
+        activityDetailLoadingId = activityId
+        activityDetailErrors[activityId] = nil
+        defer { if activityDetailLoadingId == activityId { activityDetailLoadingId = nil } }
+        do {
+            let detail = try await client.fetchActivityDetail(activityId: activityId)
+            activityDetails[activityId] = detail
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            activityDetailErrors[activityId] = error.friendlyMessage
+        } catch {
+            activityDetailErrors[activityId] = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    /// Fetch splits, HR zones and GPS tracks from Garmin for activities missing them.
+    func syncActivityDetails(force: Bool = false) async {
+        guard !isSyncingDetails else { return }
+        isSyncingDetails = true
+        defer { isSyncingDetails = false }
+        statusMessage = "Syncing activity maps, splits & HR zones from Garmin… this can take a minute"
+        do {
+            let result = try await client.syncActivityDetails(force: force)
+            let synced = result.synced ?? 0
+            let skipped = result.skipped ?? 0
+            activityDetails = [:]
+            activityDetailErrors = [:]
+            await refreshAll()
+            statusMessage = "Activity details synced · \(synced) updated\(skipped > 0 ? " · \(skipped) already saved" : "")"
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            if case .server(401, let message) = error {
+                errorMessage = nil
+                statusMessage = "Garmin reconnect required to sync activity details"
+                promptGarminLogin(reason: message, forSync: false)
+            } else {
+                errorMessage = error.friendlyMessage
+            }
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    /// Refresh Open-Meteo weather / air quality / pollen context (whole archive or last `days`).
+    func syncEnvironment(days: Int? = nil, refreshLocation: Bool = false) async {
+        guard !isSyncingEnvironment else { return }
+        isSyncingEnvironment = true
+        defer { isSyncingEnvironment = false }
+        do {
+            let result = try await client.syncEnvironment(days: days, refreshLocation: refreshLocation)
+            if let env = try? await client.fetchEnvironment(days: 400) {
+                environment = env
+            }
+            let place = result.location?.name.map { " · \($0)" } ?? ""
+            statusMessage = "Environment updated · \(result.daysSynced ?? 0) days\(place)"
+            if let warning = result.warnings?.first, !warning.isEmpty {
+                errorMessage = warning
+            }
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            errorMessage = error.friendlyMessage
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    // MARK: Environment location (weather / air quality)
+
+    /// Search cities for the environment location picker.
+    func searchEnvironmentLocations(query: String) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            locationSearchResults = []
+            locationSearchError = nil
+            return
+        }
+        isSearchingLocation = true
+        locationSearchError = nil
+        defer { isSearchingLocation = false }
+        do {
+            let response = try await client.searchEnvironmentLocations(query: trimmed)
+            locationSearchResults = response.results
+            if response.results.isEmpty {
+                locationSearchError = "No cities found for “\(trimmed)”."
+            }
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            locationSearchResults = []
+            locationSearchError = error.friendlyMessage
+        } catch {
+            locationSearchResults = []
+            locationSearchError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    /// Pick a city by name as the weather/air location, then refill environment data.
+    func setEnvironmentCity(_ city: String) async {
+        await changeEnvironmentLocation(status: "Setting weather location…") {
+            try await self.client.setEnvironmentLocation(city: city)
+        }
+    }
+
+    /// Pick a specific search result as the weather/air location.
+    func setEnvironmentLocation(_ result: EnvironmentLocationResult) async {
+        let name = result.label ?? result.name
+        await changeEnvironmentLocation(status: "Setting weather location…") {
+            try await self.client.setEnvironmentLocation(
+                latitude: result.latitude,
+                longitude: result.longitude,
+                name: name
+            )
+        }
+    }
+
+    /// Forget the chosen location and auto-detect again (network/IP, then activity GPS).
+    func resetEnvironmentLocation() async {
+        await changeEnvironmentLocation(status: "Auto-detecting location…") {
+            try await self.client.resetEnvironmentLocation()
+        }
+    }
+
+    private func changeEnvironmentLocation(
+        status: String,
+        _ operation: @escaping () async throws -> EnvironmentLocationResponse
+    ) async {
+        guard !isSettingLocation else { return }
+        isSettingLocation = true
+        defer { isSettingLocation = false }
+        statusMessage = status
+        do {
+            let response = try await operation()
+            locationSearchResults = []
+            locationSearchError = nil
+            let sync = try await client.syncEnvironment()
+            if let env = try? await client.fetchEnvironment(days: 400) {
+                environment = env
+            }
+            let place = environment?.location?.name ?? response.location?.name ?? ""
+            statusMessage = "Location: \(place) · \(sync.daysSynced ?? 0) days refreshed"
+            if let warning = sync.warnings?.first, !warning.isEmpty {
+                errorMessage = warning
+            }
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            errorMessage = error.friendlyMessage
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
@@ -672,6 +931,20 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// Load personal baselines anchored to one historical day (cached per date).
+    func loadBaselines(for date: String) async {
+        guard !date.isEmpty else { return }
+        if baselinesByDate[date] != nil || baselines?.asOf == date { return }
+        do {
+            let response = try await client.fetchBaselines(date: date)
+            baselinesByDate[date] = response
+        } catch is CancellationError {
+            return
+        } catch {
+            // Badges are optional; browsing still works without them.
+        }
+    }
+
     /// Contextual AI analysis (chart/trend, averages, current section, history or single activity).
     /// Results are cached by the target key; the sheet shows loading/error/result.
     func analyzeInsight(_ target: AnalysisTarget) async {
@@ -690,7 +963,8 @@ final class AppStore: ObservableObject {
                 scope: target.scope,
                 focus: target.focus,
                 days: target.days,
-                activityId: target.activityId
+                activityId: target.activityId,
+                date: target.date
             )
             insightAnalyses[key] = result
             statusMessage = "AI analysis ready · \(target.title)"
@@ -720,6 +994,8 @@ final class AppStore: ObservableObject {
             activityAnalysisErrors = [:]
             insightAnalyses = [:]
             insightAnalysisErrors = [:]
+            activityDetails = [:]
+            activityDetailErrors = [:]
             await refreshAll()
         } catch is CancellationError {
             return

@@ -8,7 +8,7 @@ import Charts
 
 // MARK: - Tabs
 
-private enum DashboardTab: String, CaseIterable, Identifiable {
+enum DashboardTab: String, CaseIterable, Identifiable {
     case today, current, averages, trends, history, activities, ai, notes
 
     var id: String { rawValue }
@@ -42,8 +42,8 @@ private enum DashboardTab: String, CaseIterable, Identifiable {
     var help: String {
         switch self {
         case .today: return "Today at a Glance — key current metrics"
-        case .current: return "Current Values — every latest reading with explanations"
-        case .averages: return "Averages by Interval — average sleep and more for 7D…All"
+        case .current: return "Current Values — browse recorded days by section, with explanations"
+        case .averages: return "Averages by Interval — average sleep and more for 3D…All"
         case .trends: return "Trends — charts over the selected history range"
         case .history: return "History & Records + Daily Vitals Detail"
         case .activities: return "Activities — every synced Garmin workout"
@@ -56,6 +56,10 @@ private enum DashboardTab: String, CaseIterable, Identifiable {
 // MARK: - Dashboard
 
 struct DashboardView: View {
+    init(initialTab: DashboardTab = .today) {
+        _selectedTab = State(initialValue: initialTab)
+    }
+
     @EnvironmentObject private var store: AppStore
     @State private var showSettings = false
     @State private var selectedTab: DashboardTab = .today
@@ -204,6 +208,7 @@ struct DashboardView: View {
         switch selectedTab {
         case .today:
             kpiSection
+            TodayEnvironmentCard()
         case .current:
             CurrentValuesView()
         case .averages:
@@ -366,13 +371,17 @@ struct DashboardView: View {
         }()
         let sleepCaption: String = {
             guard let v, v.sleepDurationSec != nil else { return "No sleep data" }
-            let parts = [
+            var parts = [
                 Format.hoursMinutes(fromSeconds: v.sleepDurationSec),
                 "Deep \(Format.hoursMinutes(fromSeconds: v.sleepDeepSec))",
                 "Light \(Format.hoursMinutes(fromSeconds: v.sleepLightSec))",
                 "REM \(Format.hoursMinutes(fromSeconds: v.sleepRemSec))",
                 "Awake \(Format.hoursMinutes(fromSeconds: v.sleepAwakeSec))",
             ]
+            if let napSec = v.napTotalSec, napSec > 0 {
+                let count = v.napCount ?? v.naps?.count ?? 1
+                parts.append("Nap \(Format.compactDuration(seconds: napSec)) (\(count))")
+            }
             return parts.joined(separator: " · ")
         }()
         let latestVo2: (value: Double, date: String?)? = {
@@ -1075,6 +1084,9 @@ private struct DashboardKPI: View {
                         .foregroundStyle(Color.gvMuted)
                         .lineLimit(1)
                 }
+                if let infoKey {
+                    OutlierBadge(infoKey: infoKey, size: 11)
+                }
             }
 
             Text(caption)
@@ -1510,6 +1522,22 @@ private struct SleepChart: View {
                 tooltipStage("REM", row.sleepRemSec, .gvViolet)
                 tooltipStage("Awake", row.sleepAwakeSec, .gvAmber)
             }
+            if let napSec = row.napTotalSec, napSec > 0 {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text("Naps")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.gvMuted)
+                    Text(Format.compactDuration(seconds: napSec))
+                        .font(.system(size: 11, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.gvText)
+                    if let count = row.napCount, count > 0 {
+                        Text("· \(count) nap\(count == 1 ? "" : "s")")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.gvMuted)
+                    }
+                }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -1547,7 +1575,45 @@ private struct SleepChart: View {
 
 struct ActivityRow: View {
     let activity: ActivityRecord
+    var weather: ActivityWeather? = nil
+    var onOpen: (() -> Void)? = nil
     var onAnalyze: (() -> Void)? = nil
+
+    /// Running and walking get a heat-adjusted pace estimate from Open-Meteo conditions.
+    private var isPaceSport: Bool {
+        ["running", "walking"].contains(ActivityCategory.key(for: activity.activityType))
+    }
+
+    private var adjustedPaceHelp: String {
+        guard let adjusted = weather?.adjustedPaceSecPerKm, let text = Format.pace(adjusted) else {
+            return "Weather-adjusted pace — no conditions stored for this activity yet. Press Sync or open the activity to fetch weather."
+        }
+        let feels = EnvironmentFormat.tempText(weather?.apparentTemperatureC ?? weather?.temperatureC)
+        if let penalty = weather?.heatPenaltyPct, penalty > 0 {
+            return String(
+                format: "Weather-adjusted pace %@ /km — estimated pace in ~12°C feel-like conditions (feels like %@, ≈%.0f%% heat penalty). Open the activity for full conditions.",
+                text, feels, penalty
+            )
+        }
+        return "Weather-adjusted pace \(text) /km — cool conditions, little or no heat adjustment (feels like \(feels))."
+    }
+
+    private var weatherAdjustedMetric: some View {
+        let adjusted = weather?.adjustedPaceSecPerKm
+        return VStack(alignment: .trailing, spacing: 1) {
+            Text("ADJ PACE")
+                .font(.system(size: 8.5, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(Color.gvMuted.opacity(0.8))
+            Text(Format.pace(adjusted).map { "\($0) /km" } ?? "—")
+                .font(.system(size: 11.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(adjusted == nil ? Color.gvMuted : Color.gvGreen)
+                .lineLimit(1)
+        }
+        .frame(minWidth: 56, alignment: .trailing)
+        .help(adjustedPaceHelp)
+    }
 
     private var style: (icon: String, label: String, tint: Color) {
         let type = (activity.activityType ?? "").lowercased()
@@ -1569,37 +1635,51 @@ struct ActivityRow: View {
     var body: some View {
         let style = self.style
         HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(style.tint.opacity(0.14))
-                    .frame(width: 32, height: 32)
-                Image(systemName: style.icon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(style.tint)
+            Button {
+                onOpen?()
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(style.tint.opacity(0.14))
+                            .frame(width: 32, height: 32)
+                        Image(systemName: style.icon)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(style.tint)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(activity.name ?? "Activity")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color.gvText)
+                            .lineLimit(1)
+                        let timeText = Format.timeOfDay(fromISO: activity.startTime).map { " · \($0)" } ?? ""
+                        Text("\(Format.shortDate(day: activity.date))\(timeText) · \(style.label)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.gvMuted)
+                            .lineLimit(1)
+                    }
+                    .layoutPriority(1)
+
+                    Spacer(minLength: 6)
+
+                    metric("Distance", activity.distanceM.map { String(format: "%.2f km", $0 / 1000.0) } ?? "—")
+                    metric("Duration", Format.duration(activity.durationSec))
+                    metric("Pace", Format.pace(activity.avgPaceSecPerKm).map { "\($0) /km" } ?? "—")
+                    if isPaceSport {
+                        weatherAdjustedMetric
+                    }
+                    metric("Avg HR", activity.avgHr.map { "\($0) bpm" } ?? "—")
+                    metric("Max HR", activity.maxHr.map { "\($0) bpm" } ?? "—")
+                    metric("Kcal", activity.calories.map { "\($0)" } ?? "—")
+                    metric("Elev", activity.elevationGainM.map { String(format: "↑ %.0f m", $0) } ?? "—")
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(onOpen == nil)
+            .help("Open route map, splits, HR zones and weather")
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(activity.name ?? "Activity")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.gvText)
-                    .lineLimit(1)
-                let timeText = Format.timeOfDay(fromISO: activity.startTime).map { " · \($0)" } ?? ""
-                Text("\(Format.shortDate(day: activity.date))\(timeText) · \(style.label)")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color.gvMuted)
-                    .lineLimit(1)
-            }
-            .layoutPriority(1)
-
-            Spacer(minLength: 6)
-
-            metric("Distance", activity.distanceM.map { String(format: "%.2f km", $0 / 1000.0) } ?? "—")
-            metric("Duration", Format.duration(activity.durationSec))
-            metric("Pace", Format.pace(activity.avgPaceSecPerKm).map { "\($0) /km" } ?? "—")
-            metric("Avg HR", activity.avgHr.map { "\($0) bpm" } ?? "—")
-            metric("Max HR", activity.maxHr.map { "\($0) bpm" } ?? "—")
-            metric("Kcal", activity.calories.map { "\($0)" } ?? "—")
-            metric("Elev", activity.elevationGainM.map { String(format: "↑ %.0f m", $0) } ?? "—")
             if let onAnalyze {
                 Button(action: onAnalyze) {
                     Image(systemName: "sparkles")
@@ -1612,6 +1692,12 @@ struct ActivityRow: View {
                 .buttonStyle(.plain)
                 .help("Analyze this activity with AI")
                 .accessibilityLabel("Analyze \(activity.name ?? "activity") with AI")
+            }
+
+            if onOpen != nil {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color.gvMuted.opacity(0.65))
             }
         }
         .padding(.horizontal, 10)

@@ -10,6 +10,7 @@ struct ActivitiesView: View {
     @EnvironmentObject private var store: AppStore
     @State private var selectedKey: String = "all"
     @State private var insightTarget: AnalysisTarget?
+    @State private var detailActivity: ActivityRecord?
 
     // MARK: Models
 
@@ -203,6 +204,11 @@ struct ActivitiesView: View {
             } else {
                 typeTabs
                 summaryCard(for: selectedGroup)
+                if selectedKey == "all" || selectedKey == "running" {
+                    BestEffortsCard { activity in
+                        detailActivity = activity
+                    }
+                }
                 if selectedKey == "all" {
                     breakdownCard(groups)
                 }
@@ -218,6 +224,10 @@ struct ActivitiesView: View {
         }
         .sheet(item: $insightTarget) { target in
             AIAnalysisSheet(target: target)
+                .environmentObject(store)
+        }
+        .sheet(item: $detailActivity) { activity in
+            ActivityDetailView(activity: activity)
                 .environmentObject(store)
         }
     }
@@ -696,6 +706,11 @@ struct ActivitiesView: View {
 
     // MARK: Sessions list
 
+    /// Stored conditions (incl. heat-adjusted pace) for an activity, if environment sync has run.
+    private func weatherFor(_ activity: ActivityRecord) -> ActivityWeather? {
+        store.environment?.activityWeather?.first(where: { $0.activityId == activity.activityId })?.weather
+    }
+
     private func sessionsList(for group: Group) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -709,16 +724,21 @@ struct ActivitiesView: View {
             }
             VStack(spacing: 0) {
                 ForEach(Array(group.activities.enumerated()), id: \.element.id) { index, activity in
-                    ActivityRow(activity: activity) {
-                        insightTarget = AnalysisTarget(
-                            scope: "activity",
-                            focus: "session",
-                            days: 0,
-                            activityId: activity.activityId,
-                            title: activity.name ?? "Activity",
-                            subtitle: "\(Format.shortDate(day: activity.date)) · \(ActivityCategory.label(for: ActivityCategory.key(for: activity.activityType))) · single session analysis"
-                        )
-                    }
+                    ActivityRow(
+                        activity: activity,
+                        weather: weatherFor(activity),
+                        onOpen: { detailActivity = activity },
+                        onAnalyze: {
+                            insightTarget = AnalysisTarget(
+                                scope: "activity",
+                                focus: "session",
+                                days: 0,
+                                activityId: activity.activityId,
+                                title: activity.name ?? "Activity",
+                                subtitle: "\(Format.shortDate(day: activity.date)) · \(ActivityCategory.label(for: ActivityCategory.key(for: activity.activityType))) · single session analysis"
+                            )
+                        }
+                    )
                     if index < group.activities.count - 1 {
                         Divider()
                             .overlay(Color.gvBorder)

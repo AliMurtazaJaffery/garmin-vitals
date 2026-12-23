@@ -1,6 +1,6 @@
 // AveragesView.swift
 // "Averages by Interval" dashboard section: a SINGLE card with interval tabs
-// (7D, 14D, 30D, 60D, 90D, 6M, 1Y, All). Tapping a tab switches the averages
+// (3D, 7D, 14D, 30D, 60D, 90D, 6M, 1Y, All). Tapping a tab switches the averages
 // shown in the card instead of rendering one card per interval.
 
 import SwiftUI
@@ -93,13 +93,15 @@ struct AveragesView: View {
     private func coverageText(_ interval: IntervalAverages) -> String {
         let nights = interval.nights ?? 0
         let days = interval.daysRecorded ?? 0
+        let napDays = interval.napDays ?? 0
+        let napText = napDays > 0 ? " · \(napDays) nap day\(napDays == 1 ? "" : "s")" : ""
         if interval.days == 0 {
-            return "\(days) archived days"
+            return "\(days) archived days\(napText)"
         }
         if nights > 0 {
-            return "\(nights) night\(nights == 1 ? "" : "s") · \(days) days recorded"
+            return "\(nights) night\(nights == 1 ? "" : "s") · \(days) days recorded\(napText)"
         }
-        return "\(days) days recorded · no sleep data"
+        return "\(days) days recorded · no sleep data\(napText)"
     }
 
     private func numberText(_ value: Double?, digits: Int = 0) -> String {
@@ -160,7 +162,7 @@ struct AveragesView: View {
                     infoKey: "avg_sleep",
                     value: hasSleep ? Format.hoursMinutes(fromSeconds: interval.avgSleepDurationSec) : "—",
                     unit: nil,
-                    caption: hasSleep ? "per recorded night" : "No sleep in this interval",
+                    caption: hasSleep ? "overnight only · per recorded night" : "No sleep in this interval",
                     valueSize: 30
                 )
                 heroMetric(
@@ -180,6 +182,9 @@ struct AveragesView: View {
                     valueSize: 24
                 )
             }
+
+            // Avg total sleep (overnight + naps) vs daily & accumulated sleep target
+            totalSleepPanel(interval)
 
             // Average sleep stages
             VStack(alignment: .leading, spacing: 7) {
@@ -230,9 +235,181 @@ struct AveragesView: View {
                     let rounded = Int(value.rounded())
                     return "\(rounded >= 0 ? "+" : "")\(Format.intText(rounded))"
                 } ?? "—", "sleep_bb_change")
+                averageTile("Avg Nap / Nap Day", interval.avgNapDurationSec.map { Format.compactDuration(seconds: Int($0.rounded())) } ?? "—", "naps")
+                averageTile("Naps / Nap Day", interval.avgNapCount.map { numberText($0, digits: 1) } ?? "—", "naps")
                 averageTile("Waking Respiration", interval.avgRespiration.map { "\(numberText($0, digits: 1)) br/min" } ?? "—", "respiration_avg")
             }
         }
+    }
+
+    // MARK: Avg total sleep (night + naps) vs daily & accumulated target
+
+    private func totalSleepPanel(_ interval: IntervalAverages) -> some View {
+        let sleepDays = interval.totalSleepDays ?? 0
+        let napDays = interval.napDays ?? 0
+        let avgNight = interval.avgTotalNightSleepSec ?? 0
+        let avgNap = interval.avgTotalNapSec ?? 0
+        let avgTotal = interval.avgTotalSleepSec ?? (avgNight + avgNap)
+        let avgTarget = interval.avgSleepNeedMin.map { $0 * 60 } ?? 0
+        let ratio: Double? = avgTarget > 0 ? avgTotal / avgTarget : nil
+        let pct = ratio.map { Int(($0 * 100).rounded()) } ?? 0
+        let dailyDelta = avgTotal - avgTarget
+        let accumTotal = interval.totalSleepSec ?? 0
+        let accumTarget = interval.totalSleepNeedSec ?? Int((avgTarget * Double(max(sleepDays, 0))).rounded())
+        let accumRatio: Double? = accumTarget > 0 ? Double(accumTotal) / Double(accumTarget) : nil
+        let hasSleep = avgTotal > 0 && sleepDays > 0
+        let accent: Color = {
+            guard let ratio else { return .gvMuted }
+            if ratio >= 1 { return .gvGreen }
+            if ratio >= 0.9 { return .gvAmber }
+            return .gvRose
+        }()
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 4) {
+                Text("AVG TOTAL SLEEP · NIGHT + NAPS")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.7)
+                    .foregroundStyle(Color.gvMuted)
+                MetricInfoButton(key: "sleep_total", size: 9)
+                Spacer(minLength: 6)
+                if avgTarget > 0 {
+                    Text("\(pct)% of daily target")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(hasSleep ? Format.hoursMinutes(fromSeconds: Int(avgTotal.rounded())) : "—")
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(hasSleep ? Color.gvText : Color.gvMuted)
+                Text("avg / day · overnight + naps")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.gvMuted)
+                Spacer(minLength: 4)
+                if avgTarget > 0, hasSleep {
+                    Text(dailyDelta > 0
+                         ? "+\(Format.compactDuration(seconds: Int(dailyDelta.rounded()))) / day above"
+                         : (abs(dailyDelta) < 30 ? "On target" : "\(Format.compactDuration(seconds: Int(abs(dailyDelta).rounded()))) / day short"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+            }
+
+            if avgTarget > 0 {
+                GeometryReader { geo in
+                    let width = max(geo.size.width, 1)
+                    let nightFraction = min(max(avgNight / avgTarget, 0), 1)
+                    let napFraction = min(max(avgNap / avgTarget, 0), max(0, 1 - nightFraction))
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.07))
+                        HStack(spacing: 0) {
+                            if nightFraction > 0 {
+                                Rectangle()
+                                    .fill(Color.gvGreen.opacity(0.85))
+                                    .frame(width: width * CGFloat(nightFraction))
+                            }
+                            if napFraction > 0 {
+                                Rectangle()
+                                    .fill(Color.gvAmber.opacity(0.92))
+                                    .frame(width: width * CGFloat(napFraction))
+                            }
+                        }
+                        .clipShape(Capsule())
+                    }
+                }
+                .frame(height: 8)
+                .accessibilityLabel("\(pct)% of daily sleep target (\(Format.hoursMinutes(fromSeconds: Int(avgNight.rounded()))) overnight, \(Format.compactDuration(seconds: Int(avgNap.rounded()))) naps)")
+            }
+
+            HStack(spacing: 8) {
+                totalSleepTile(
+                    title: "Avg Night Sleep",
+                    value: avgNight > 0 ? Format.hoursMinutes(fromSeconds: Int(avgNight.rounded())) : "—",
+                    caption: sleepDays > 0 ? "per day · \(sleepDays) day\(sleepDays == 1 ? "" : "s")" : "No sleep recorded",
+                    infoKey: "sleep_duration",
+                    tint: .gvGreen
+                )
+                totalSleepTile(
+                    title: "Avg Naps",
+                    value: avgNap > 0 ? Format.compactDuration(seconds: Int(avgNap.rounded())) : "0m",
+                    caption: napDays > 0 ? "per day · \(napDays) nap day\(napDays == 1 ? "" : "s")" : "No naps recorded",
+                    infoKey: "naps",
+                    tint: .gvAmber
+                )
+                totalSleepTile(
+                    title: "Daily Target",
+                    value: avgTarget > 0 ? Format.hoursMinutes(fromSeconds: Int(avgTarget.rounded())) : "—",
+                    caption: "Garmin Sleep Need",
+                    infoKey: "sleep_target",
+                    tint: .gvSky
+                )
+            }
+
+            if accumTotal > 0, accumTarget > 0 {
+                HStack(spacing: 5) {
+                    Image(systemName: "sum")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Color.gvMuted)
+                    Text("Accumulated: \(Format.hoursMinutes(fromSeconds: accumTotal)) of \(Format.hoursMinutes(fromSeconds: accumTarget)) target")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(Color.gvMuted)
+                    Spacer(minLength: 4)
+                    if let accumRatio {
+                        Text("\(Int((accumRatio * 100).rounded()))%")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(accent)
+                    }
+                }
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.18))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.gvBorder, lineWidth: 1)
+        )
+    }
+
+    private func totalSleepTile(
+        title: String,
+        value: String,
+        caption: String,
+        infoKey: String,
+        tint: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 5, height: 5)
+                Text(title.uppercased())
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(0.5)
+                    .foregroundStyle(Color.gvMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                MetricInfoButton(key: infoKey, size: 8)
+            }
+            Text(value)
+                .font(.system(size: 13.5, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(value == "—" ? Color.gvMuted : Color.gvText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+            Text(caption)
+                .font(.system(size: 9))
+                .foregroundStyle(Color.gvMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func heroMetric(

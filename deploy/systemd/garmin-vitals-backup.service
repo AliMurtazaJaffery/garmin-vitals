@@ -1,0 +1,13 @@
+[Unit]
+Description=Garmin Vitals — back up SQLite archive
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/garmin-vitals
+ExecStart=/usr/bin/env bash /opt/garmin-vitals/deploy/backup.sh
+TimeoutStartSec=300
+Nice=15

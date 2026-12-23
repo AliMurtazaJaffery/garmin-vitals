@@ -38,6 +38,16 @@ def _env_str(name: str, default: str = "") -> str:
     return raw.strip() if raw is not None else default
 
 
+def _env_float_opt(name: str) -> float | None:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return None
+    try:
+        return float(raw.strip())
+    except ValueError:
+        return None
+
+
 def _resolve_path(value: str, default: str) -> Path:
     candidate = Path(value.strip() or default).expanduser()
     if not candidate.is_absolute():
@@ -66,7 +76,13 @@ class Settings:
     opencode_api_key: str
     opencode_go_model: str
     opencode_go_base_url: str
+    opencode_hidden_models: tuple[str, ...]
     chat_config_path: Path
+    weather_lat: float | None
+    weather_lon: float | None
+    weather_city: str
+    weather_location_name: str
+    app_access_token: str
 
 
 @lru_cache(maxsize=1)
@@ -99,9 +115,21 @@ def get_settings() -> Settings:
             _env_str("OPENCODE_GO_BASE_URL", "https://opencode.ai/inference/go")
             or "https://opencode.ai/inference/go"
         ).rstrip("/"),
+        opencode_hidden_models=tuple(
+            dict.fromkeys(
+                part.strip().lower()
+                for part in _env_str("OPENCODE_HIDDEN_MODELS").split(",")
+                if part.strip()
+            )
+        ),
         chat_config_path=_resolve_path(
             _env_str("CHAT_CONFIG_PATH", "./data/chat_config.json"), "./data/chat_config.json"
         ),
+        weather_lat=_env_float_opt("WEATHER_LAT"),
+        weather_lon=_env_float_opt("WEATHER_LON"),
+        weather_city=_env_str("WEATHER_CITY"),
+        weather_location_name=_env_str("WEATHER_LOCATION_NAME"),
+        app_access_token=_env_str("APP_ACCESS_TOKEN"),
     )
 
 

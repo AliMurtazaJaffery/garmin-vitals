@@ -45,6 +45,7 @@ Rules:
 - "recommendations": 2-4 short, actionable bullets covering focus/work and training/recovery.
 - Check data_window (start_date, end_date, days_recorded, label) to know what period the snapshot covers; the payload may be your entire archive or a user-requested date range.
 - daily_vitals is columnar: dates is the ordered list of days, and every array in columns aligns with dates by index. null means that metric was not recorded that day (never treat null as zero). stats gives per-column count/average/min/max/first/last.
+- naps lists individual recorded daytime naps in the window (start/end local times, duration_min, source, feedback). nap_count / nap_total_sec in daily_vitals are per-day aggregates. Naps are separate from overnight sleep — Garmin's sleep duration/score/stages exclude naps, so don't merge them when quoting overnight sleep.
 - activities lists every session in the window; notes are for the window. body_composition, personal_records, race_predictions, averages_by_interval and archive_totals are all-time context — use them when relevant to recovery, training or weight questions.
 
 Return ONLY a valid JSON object (no markdown, no code fences) matching exactly this schema:
@@ -270,6 +271,31 @@ def _compact_personal_records() -> list[dict[str, Any]]:
     return records
 
 
+def _compact_naps(start: str | None = None, end: str | None = None) -> list[dict[str, Any]]:
+    """Compact individual nap records for the AI context (window-scoped)."""
+    records: list[dict[str, Any]] = []
+    for row in db.get_naps_for_range(start, end):
+        day = str(row.get("calendar_date") or "")[:10]
+        item: dict[str, Any] = {"date": day}
+        start_local = row.get("start_local") or row.get("start_gmt")
+        end_local = row.get("end_local") or row.get("end_gmt")
+        if start_local:
+            item["start"] = str(start_local)
+        if end_local:
+            item["end"] = str(end_local)
+        duration = row.get("duration_sec")
+        if _is_number(duration) and duration > 0:
+            item["duration_min"] = _compact_number(float(duration) / 60.0)
+        if row.get("source_label"):
+            item["source"] = row["source_label"]
+        if row.get("feedback"):
+            item["feedback"] = row["feedback"]
+        records.append(item)
+        if len(records) >= 400:
+            break
+    return records
+
+
 def _compact_race_predictions() -> dict[str, Any] | None:
     raw = db.get_meta("race_predictions")
     if not isinstance(raw, dict):
@@ -294,6 +320,18 @@ def _compact_averages() -> list[dict[str, Any]]:
         "avg_rem_sec",
         "avg_awake_sec",
         "avg_sleep_need_min",
+        "nap_days",
+        "avg_nap_count",
+        "avg_nap_duration_sec",
+        "total_naps",
+        "total_nap_sec",
+        "total_sleep_days",
+        "avg_total_sleep_sec",
+        "avg_total_night_sleep_sec",
+        "avg_total_nap_sec",
+        "total_night_sleep_sec",
+        "total_sleep_sec",
+        "total_sleep_need_sec",
         "avg_hrv_last_night",
         "avg_resting_hr",
         "avg_stress",
@@ -382,6 +420,7 @@ def build_health_payload(
             "label": window_label,
         },
         "daily_vitals": _columnar_daily(rows),
+        "naps": _compact_naps(window_start, window_end),
         "activities": activities_payload,
         "activity_summary": _activity_summary(window_activities),
         "notes": window_notes,
@@ -401,6 +440,7 @@ def _user_prompt(payload: dict[str, Any], days: int) -> str:
     return (
         f"Evaluate my recovery and energy for {period} using only this JSON payload.\n"
         "Reminder: daily_vitals is columnar — dates[i] corresponds to columns[*][i]; null means not recorded. "
+        "naps lists individual daytime naps inside the window and does not overlap overnight sleep metrics. "
         "activities, notes and daily_vitals cover the data_window; body_composition, personal_records, "
         "race_predictions, averages_by_interval and archive_totals are all-time context.\n"
         f"Payload:\n{payload_json}"
