@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-pwa:
+    name: Backend + PWA checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Compile Python sources
+        run: python -m py_compile backend/app/*.py backend/scripts/*.py
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check PWA JavaScript syntax
+        run: |
+          for f in backend/app/pwa/js/*.js backend/app/pwa/app.js backend/app/pwa/sw.js; do
+            node --check "$f"
+          done
+
+  macos-app:
+    name: macOS app build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build SwiftUI app
+        working-directory: macos-app
+        run: swift build

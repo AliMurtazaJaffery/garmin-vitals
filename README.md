@@ -6,6 +6,7 @@
 [![Backend](https://img.shields.io/badge/backend-Python%203.10%2B%20%C2%B7%20FastAPI%20%C2%B7%20SQLite-3776AB.svg)](backend/requirements.txt)
 [![macOS app](https://img.shields.io/badge/macOS%2014%2B-SwiftUI%20%C2%B7%20Swift%20Charts-000000.svg)](macos-app/Package.swift)
 [![Mobile](https://img.shields.io/badge/iPhone-installable%20PWA-34C759.svg)](deploy/SETUP_GUIDE.md)
+[![CI](https://github.com/AliMurtazaJaffery/garmin-vitals/actions/workflows/ci.yml/badge.svg)](https://github.com/AliMurtazaJaffery/garmin-vitals/actions/workflows/ci.yml)
 
 Garmin Vitals pulls your Garmin Connect history into a local SQLite archive, turns it into a clean tabbed dashboard (native macOS menu bar app **and** an installable iPhone Home Screen app), and layers AI on top of your real data — so you can see long-term trends, understand your recovery, and plan training with actual numbers.
 
