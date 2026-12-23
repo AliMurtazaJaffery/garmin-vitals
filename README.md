@@ -62,33 +62,34 @@ Garmin Vitals is my answer to that: a local-first dashboard with the analysis I 
 
 ```mermaid
 flowchart LR
-    subgraph Clients
-        Mac["macOS menu bar app<br/>SwiftUI + Swift Charts"]
-        Phone["iPhone PWA<br/>/app/ · Home Screen"]
-        Agent["OpenCode<br/>MCP tools"]
+    subgraph Local["Local Mac — native, no Docker"]
+        Mac["macOS menu bar app<br/>SwiftUI + Swift Charts"] --> Native["FastAPI backend<br/>Python venv + LaunchAgents"]
+        Native <--> LocalDB[("SQLite archive<br/>data/garmin_vitals.db")]
     end
 
-    API["FastAPI backend<br/>REST + SSE streaming"]
-    DB[("SQLite archive<br/>WAL · data/garmin_vitals.db")]
+    subgraph VM["Optional always-on VM (Oracle Free ARM)"]
+        Phone["iPhone PWA<br/>Home Screen"] -->|"HTTPS · Tailscale Serve"| Container["Docker container: garmin-vitals<br/>FastAPI + PWA"]
+        Container <-->|"bind-mounted data/<br/>+ .garmin_tokens/"| VDB[("SQLite archive")]
+        Timer["systemd timers<br/>sync 30 min · backup daily"] -.->|"docker compose exec"| Container
+    end
 
-    Mac -->|"127.0.0.1:8000"| API
-    Phone -->|"HTTPS via Tailscale Serve<br/>+ APP_ACCESS_TOKEN"| API
-    Agent --> API
-    API <--> DB
-    API <-->|"range endpoints, cached tokens"| Garmin["Garmin Connect"]
-    API <-->|"weather, air quality, pollen"| OpenMeteo["Open-Meteo"]
-    API -.->|"Evaluate · Analyze · Chat only"| LLM["OpenCode Go<br/>(or Ollama / Gemini / OpenAI / Anthropic)"]
+    Agent["OpenCode MCP"] --> Native
+    Native <-->|"Garmin Connect · Open-Meteo"| Net["External APIs"]
+    Container <-->|"Garmin Connect · Open-Meteo"| Net
+    Native -.->|"Evaluate · Analyze · Chat"| LLM["OpenCode Go<br/>or Ollama / Gemini / OpenAI / Anthropic"]
+    Container -.->|"Evaluate · Analyze · Chat"| LLM
 ```
 
 - **Backend:** Python 3.10+ (3.13 tested), FastAPI, SQLite, `garminconnect`, `httpx`.
 - **macOS app:** Swift 5.9+, SwiftUI, Swift Charts (macOS 14+).
 - **Mobile PWA:** vanilla JS/CSS/HTML served by FastAPI — no build step, Home Screen installable, offline app shell via service worker.
-- **Always-on hosting:** Docker Compose on an Oracle Cloud Always Free ARM VM, systemd timers for Garmin sync and SQLite backups, Tailscale Serve for private HTTPS.
+- **Docker (optional, VM only):** packages the same backend + PWA into a `python:3.13-slim` image. It publishes only `127.0.0.1:8000` on the host, bind-mounts `data/`, `.garmin_tokens/` and `.env` from the repo, and is driven by systemd timers (`docker compose exec`) for sync/backups. **Not needed for local macOS use.**
 
 ## Requirements
 
-- **macOS app:** macOS 14+ (Apple Silicon recommended), Python 3.10+ and Swift 5.9+ (full Xcode or Command Line Tools).
+- **macOS app:** macOS 14+ (Apple Silicon recommended), Python 3.10+ and Swift 5.9+ (full Xcode or Command Line Tools). **No Docker required.**
 - **Mobile PWA:** the backend runs on macOS/Linux/Docker; a phone browser (Safari on iPhone) + Tailscale for remote access.
+- **Docker (optional):** only for the always-on VM or if you prefer a container locally.
 - A Garmin Connect account with a watch that syncs to Garmin Connect.
 - **OpenCode Go** subscription + Console API key (`Models only`) for the default AI brief and chat. Optional Ollama / Gemini / OpenAI / Anthropic keys can power the AI brief instead.
 
@@ -140,6 +141,7 @@ Your Mac doesn't need to stay awake. The complete walkthrough lives in **[`deplo
 - Only `127.0.0.1:8000` is published inside the VM — never the public internet.
 - Optional `APP_ACCESS_TOKEN` in `.env` adds an access-token gate for non-loopback `/api/*` requests; the PWA asks for it once and stores it on your phone. Loopback calls (the macOS app, scripts in the container) bypass it.
 - Uses `data/garmin_vitals.db`, `data/chat_config.json`, `data/backups/` and `.garmin_tokens/` on the host via bind mounts.
+- **Docker is only part of this optional VM path** — the local Mac setup above runs natively (Python venv + LaunchAgents). The container is just the same `backend/` code packaged with `python:3.13-slim`; `deploy/sync.sh` and `deploy/backup.sh` call `docker compose exec` inside it so the archive stays in the host-mounted `data/` directory.
 
 ## Configuration
 
