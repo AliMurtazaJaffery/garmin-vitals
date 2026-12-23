@@ -5,8 +5,8 @@ Run from the ``backend/`` directory:
 
     python scripts/garmin_login.py
 
-* Prompts for email/password (or reads ``GARMIN_EMAIL`` / ``GARMIN_PASSWORD``
-  from the repo-root ``.env``).
+* Prompts interactively for your Garmin email and password (via
+  ``getpass``); credentials are never read from or written to ``.env``.
 * Handles Garmin MFA/2FA interactively via ``input()`` when Garmin asks for a code.
 * Saves OAuth/session tokens to ``GARMIN_TOKEN_DIR`` so ``garmin_sync.py`` can
   authenticate silently with ``Garmin().login(token_dir)`` afterwards.
@@ -26,7 +26,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.config import REPO_ROOT, get_settings  # noqa: E402
+from app.config import get_settings  # noqa: E402
 from app.garmin_auth import remember_account_email  # noqa: E402
 from app.garmin_sync import GarminAuthError, dump_tokens, make_garmin_client  # noqa: E402
 
@@ -45,14 +45,14 @@ def main() -> int:
     print("Garmin Connect login for Garmin Vitals")
     print(f"Token directory: {settings.garmin_token_dir}\n")
 
-    email = settings.garmin_email or input("Garmin email: ").strip()
+    email = input("Garmin email: ").strip()
     if not email:
-        print("Error: an email address is required (or set GARMIN_EMAIL in .env).")
+        print("Error: a Garmin email address is required.")
         return 1
 
-    password = settings.garmin_password or getpass.getpass("Garmin password: ")
+    password = getpass.getpass("Garmin password: ")
     if not password:
-        print("Error: a password is required (or set GARMIN_PASSWORD in .env).")
+        print("Error: a Garmin password is required.")
         return 1
 
     try:
@@ -86,9 +86,8 @@ def main() -> int:
     remember_account_email(email)
 
     print(f"\n✓ Logged in. Garmin tokens saved to: {token_dir}")
-    print("  Next: if the backend is already running, restart it (it reads .env at startup),")
-    print("  then click Sync in Garmin Vitals. You can also connect from the app directly.")
-    print(f"  .env lives at: {REPO_ROOT / '.env'}")
+    print("  Next: restart the backend if it is already running, then click Sync in Garmin Vitals.")
+    print("  You can also connect from the app or PWA sign-in sheet directly.")
     return 0
 
 

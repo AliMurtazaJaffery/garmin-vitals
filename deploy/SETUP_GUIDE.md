@@ -128,7 +128,7 @@ LLM_PROVIDER=opencode-go
 ```
 
 - Access is governed by Tailscale tailnet membership — do not expose port 8000 publicly.
-- Leave `GARMIN_EMAIL` / `GARMIN_PASSWORD` blank; sign in once with `scripts/garmin_login.py` (or the app/PWA sign-in sheet) and cached tokens persist in `.garmin_tokens/`.
+- Sign in once with `scripts/garmin_login.py` (interactive; nothing stored in `.env`) or the app/PWA sign-in sheet; cached tokens persist in `.garmin_tokens/`.
 - You can also set `OPENCODE_API_KEY=oc_sk_…` in `.env`, or connect the key in the PWA/macOS settings sheet; that saves `data/chat_config.json` on the VM.
 - Optional weather/air location override: `WEATHER_LAT` / `WEATHER_LON` (or set a city in Settings → Environment Location).
 
@@ -444,7 +444,7 @@ From OpenCode: `opencode mcp list` shows `garmin-vitals` connected and `get_over
 | OpenCode MCP shows disconnected / tries localhost | Make sure `GARMIN_VITALS_URL` is set in the environment that launched OpenCode (`echo $GARMIN_VITALS_URL`), has no trailing slash, starts with `https://`, and is reachable in a browser on the Mac. Restart OpenCode after changing env vars. |
 | AI says "Connect OpenCode Go" | Connect the key in PWA/macOS Settings (saves `data/chat_config.json` on the VM) or set `OPENCODE_API_KEY` in VM `.env` and restart compose. Check `curl -s http://127.0.0.1:8000/api/chat/status` on the VM. |
 | AI 401 / 403 / 429 | 401 = key rejected/revoked/expired → create a new Console key and reconnect. 403 = key not covered by Go / model restricted. 429 = Go usage limit (settings shows reset times). |
-| `garmin_login.py` fails on headless VM | Make sure `GARMIN_EMAIL`/`GARMIN_PASSWORD` match (or type them interactively) and enter the emailed/SMS code promptly. |
+| `garmin_login.py` fails on headless VM | Enter your Garmin email/password interactively at the prompts and the emailed/SMS code promptly. |
 | Timer didn't run a sync | `systemctl status garmin-vitals-sync.timer`; check that the repo is at `/opt/garmin-vitals` and user is `ubuntu` (units are hard-coded). Edit units if paths differ, then `sudo systemctl daemon-reload`. |
 | Need to update the app on the VM | `git pull` (Option A) or re-run the `rsync` (Option B), then `docker compose -f deploy/docker-compose.yml up -d --build`. Database and tokens are mounted outside the image and stay intact. |
 | Start over completely | `docker compose -f deploy/docker-compose.yml down`; delete `data/` and `.garmin_tokens/` to wipe everything, then repeat from Step 4. |

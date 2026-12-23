@@ -193,7 +193,7 @@ tail -f ~/Library/Logs/GarminVitals/menubar.err.log
 ### Garmin sign-in & fresh full backfill
 
 - **In-app/PWA path:** **Connect Garmin** opens an email/password sheet; MFA switches to a verification-code step. The password is sent only to the VM server for that request and never stored. Tokens persist in `.garmin_tokens/` on the VM.
-- **CLI on VM:** `docker compose -f deploy/docker-compose.yml exec garmin-vitals python scripts/garmin_login.py` (prompts for MFA if needed). Optional `.env` fallback `GARMIN_EMAIL`/`GARMIN_PASSWORD` is used only by the CLI script.
+- **CLI on VM:** `docker compose -f deploy/docker-compose.yml exec garmin-vitals python scripts/garmin_login.py` (prompts interactively for Garmin email/password and MFA; nothing is read from `.env`).
 - **Full backfill:** `./deploy/sync.sh 0 --full` or **Backfill All Garmin History** in Settings (or `POST /api/sync?full=true`). A full backfill searches backwards a year at a time until two empty years, then pulls every available day and all activities/records. Fresh VM archive means old local Mac notes/evaluations are not carried over.
 - **Normal sync:** refreshes the latest 14 days and merges rows by date; never deletes older days.
 
@@ -509,7 +509,6 @@ The PWA and macOS app are the primary UIs, but `POST /api/notes` also accepts di
 | `PORT` | `8000` | API port inside the container. |
 | `DB_PATH` | `./data/garmin_vitals.db` | SQLite database path, resolved relative to repo root. |
 | `GARMIN_TOKEN_DIR` | `./.garmin_tokens` | Cached Garmin session tokens, resolved relative to repo root. |
-| `GARMIN_EMAIL` / `GARMIN_PASSWORD` | empty | Optional; used only by `scripts/garmin_login.py` CLI fallback. The in-app sign-in never stores them. |
 | `LLM_PROVIDER` | `opencode-go` | `opencode-go` \| `ollama` \| `gemini` \| `openai` \| `anthropic` (AI Recovery Brief). Chat always uses `opencode-go`. |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | `http://127.0.0.1:11434` / `llama3.2` | Ollama settings. |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | empty / `gemini-2.5-flash` | Gemini settings. |
@@ -598,7 +597,7 @@ Schema upgrades are automatic: `db.init_db()` creates missing tables and adds ne
 
 | Credential | Where | Notes |
 | --- | --- | --- |
-| Garmin email + password | Not stored by app flow. Typed in sign-in sheet / CLI prompt. Optional `.env` fallback (`GARMIN_EMAIL`, `GARMIN_PASSWORD`) used only by CLI login script. | `.env` is git-ignored, not committed. In-app sign-in keeps them in memory only for that request. |
+| Garmin email + password | Never stored. Typed in sign-in sheet or interactive CLI prompt only. | In-app sign-in keeps them in memory only for that request; CLI uses `getpass`. |
 | Garmin session tokens | `.garmin_tokens/garmin_tokens.json` on VM | Written by `garminconnect` with `0600` inside `0700` dir, git-ignored. Refreshable session tokens; sync uses them without password. Delete to disconnect Garmin. |
 | Garmin account email (form prefill) | `.garmin_tokens/email.txt` on VM | Non-secret, `0600`, git-ignored. |
 | OpenCode Go API key + selected model | `data/chat_config.json` on VM | Written by Connect sheet with `0600`, git-ignored (explicit `.gitignore` rule + `data/` ignore). API returns only masked hint (`oc_sk_••••abcd`), never key. `OPENCODE_API_KEY` in `.env` optional fallback. |

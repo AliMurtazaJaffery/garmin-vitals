@@ -61,8 +61,6 @@ class Settings:
     port: int
     db_path: Path
     garmin_token_dir: Path
-    garmin_email: str
-    garmin_password: str
     llm_provider: str
     ollama_base_url: str
     ollama_model: str
@@ -97,8 +95,6 @@ def get_settings() -> Settings:
         garmin_token_dir=_resolve_path(
             _env_str("GARMIN_TOKEN_DIR", "./.garmin_tokens"), "./.garmin_tokens"
         ),
-        garmin_email=_env_str("GARMIN_EMAIL"),
-        garmin_password=_env_str("GARMIN_PASSWORD"),
         llm_provider=(_env_str("LLM_PROVIDER", "opencode-go") or "opencode-go").lower(),
         ollama_base_url=(_env_str("OLLAMA_BASE_URL", "http://127.0.0.1:11434") or "http://127.0.0.1:11434").rstrip("/"),
         ollama_model=_env_str("OLLAMA_MODEL", "llama3.2") or "llama3.2",
