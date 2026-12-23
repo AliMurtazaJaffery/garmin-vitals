@@ -1,5 +1,5 @@
 // HistoryRecordsView.swift
-// "History & Records" dashboard section: local archive totals, Garmin personal
+// "History & Records" dashboard section: archive totals, Garmin personal
 // records, race predictions and body composition / weight history.
 
 import SwiftUI
@@ -12,7 +12,7 @@ struct HistoryArchiveView: View {
         guard let archive = store.insights?.archive else { return "" }
         let start = archive.firstDate.map { Format.shortDate(day: $0) } ?? "—"
         let end = archive.lastDate.map { Format.shortDate(day: $0) } ?? "—"
-        return "\(start) → \(end) · \(archive.totalDays ?? 0) days stored locally"
+        return "\(start) → \(end) · \(archive.totalDays ?? 0) days in archive"
     }
 
     var body: some View {
@@ -131,7 +131,7 @@ struct HistoryArchiveView: View {
                 infoKey: "avg_sleep"
             )
             ArchiveStatCard(
-                title: "Local Archive",
+                title: "Archive",
                 icon: "externaldrive.fill",
                 tint: .gvViolet,
                 value: "\(days)",

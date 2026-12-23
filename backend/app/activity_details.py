@@ -8,7 +8,7 @@ app can draw a route map, a lap table, HR zone breakdowns and weather context.
 
 It also derives **best efforts** (fastest continuous 1 km, 5 km, 10 km, half
 marathon and marathon) from the stored running laps, all-time and over the last
-90 days — the same idea as Strava/Loopback "best efforts", computed locally.
+90 days — the same idea as Strava/Loopback "best efforts", computed on the server.
 """
 
 from __future__ import annotations
@@ -379,7 +379,7 @@ def _clean_hr_zones(zones: list[dict[str, Any]], max_hr: int | None) -> list[dic
 def get_activity_detail(activity_id: str) -> dict[str, Any]:
     activity = db.get_activity(activity_id)
     if activity is None:
-        raise ActivityDetailsError(f"Activity {activity_id} was not found in the local archive.", 404)
+        raise ActivityDetailsError(f"Activity {activity_id} was not found in the archive.", 404)
     details = db.get_activity_details(activity_id) or {}
     return {
         "activity": activity,

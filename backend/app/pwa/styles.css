@@ -45,21 +45,14 @@ a { color: var(--sky); }
 
 #app { max-width: 760px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
 
-/* ---------- Boot / token gate ---------- */
-.boot-screen, .gate-screen {
+/* ---------- Boot ---------- */
+.boot-screen {
   min-height: 100vh;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 14px; padding: 32px 24px calc(32px + var(--safe-bottom));
   text-align: center;
 }
-.boot-screen p, .gate-screen p { color: var(--muted); margin: 0; }
-.gate-screen h1 { font-size: 22px; margin: 0; }
-.gate-screen form { width: 100%; max-width: 320px; display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
-.gate-screen input {
-  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-  padding: 13px 14px; font-size: 16px; outline: none; width: 100%;
-}
-.gate-screen input:focus { border-color: var(--green); }
+.boot-screen p { color: var(--muted); margin: 0; }
 .gate-error { color: var(--rose); font-size: 13px; min-height: 18px; }
 
 .spinner {

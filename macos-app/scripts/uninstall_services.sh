@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # uninstall_services.sh — stop and remove the Garmin Vitals LaunchAgents.
+# Also removes any legacy local backend LaunchAgent if it is still present.
 #   --remove-app   also delete /Applications/GarminVitalsBar.app
 #   --remove-logs  also delete ~/Library/Logs/GarminVitals
 set -euo pipefail
@@ -15,7 +16,7 @@ for arg in "$@"; do
   case "$arg" in
     --remove-app) REMOVE_APP=1 ;;
     --remove-logs) REMOVE_LOGS=1 ;;
-    -h|--help) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown argument: $arg" >&2; exit 1 ;;
   esac
 done
@@ -37,4 +38,4 @@ if [ "$REMOVE_LOGS" = "1" ]; then
   rm -rf "$LOG_DIR"
   echo "    removed $LOG_DIR"
 fi
-echo "Done. (Your data in the repo — .env, data/, .garmin_tokens/ — was not touched.)"
+echo "Done. (Your data on the Garmin Vitals server/VM was not touched; local dev .env, data/ and .garmin_tokens/ were not touched.)"

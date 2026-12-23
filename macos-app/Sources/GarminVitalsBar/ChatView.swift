@@ -1,5 +1,5 @@
 // ChatView.swift
-// "Ask Garmin Vitals" chat panel (OpenCode Go streaming, grounded in the local
+// "Ask Garmin Vitals" chat panel (OpenCode Go streaming, grounded in the server's
 // health snapshot) and the Connect OpenCode Go sheet.
 
 import SwiftUI
@@ -644,7 +644,7 @@ struct OpenCodeGoSheet: View {
         if store.chatStatus?.source == "env" {
             parts.append("from .env")
         } else {
-            parts.append("saved on this Mac")
+            parts.append("saved on your server")
         }
         return parts.joined(separator: " · ")
     }
@@ -855,7 +855,7 @@ struct OpenCodeGoSheet: View {
     }
 
     private var footerNote: some View {
-        Text("Your key is saved only on this Mac in a private git-ignored file (mode 600) and is never returned by the API or committed to git. Chat questions and AI recovery briefs send a compact snapshot of your recent Garmin data to OpenCode Go; usage draws from your Go plan.")
+        Text("Your key is saved only on your Garmin Vitals server in a private git-ignored file (data/chat_config.json, mode 600) and is never returned by the API or committed to git. Chat questions and AI recovery briefs send a compact snapshot of your Garmin data to OpenCode Go; usage draws from your Go plan.")
             .font(.system(size: 10))
             .foregroundStyle(Color.gvMuted)
             .fixedSize(horizontal: false, vertical: true)
@@ -951,7 +951,7 @@ struct OpenCodeGoSheet: View {
                 if status.configured {
                     infoText = "Saved key removed, but an OPENCODE_API_KEY from .env is still active."
                 } else {
-                    infoText = "Disconnected — the saved key was removed from this Mac."
+                    infoText = "Disconnected — the saved key was removed from your server."
                 }
             } catch {
                 errorText = friendlyMessage(error)

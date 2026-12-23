@@ -119,7 +119,10 @@ struct DashboardView: View {
         .preferredColorScheme(.dark)
         .task {
             store.startAutoRefresh()
-            if store.today == nil { await store.refreshAll() }
+            if store.promptServerSetupIfNeeded() {
+                showSettings = true
+            }
+            if store.isServerConfigured, store.today == nil { await store.refreshAll() }
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
@@ -183,16 +186,16 @@ struct DashboardView: View {
 
     @ViewBuilder
     private var banners: some View {
-        if let error = store.errorMessage {
+        if store.isServerConfigured, let error = store.errorMessage {
             OfflineBanner(
-                title: store.isOffline ? "Backend offline" : "Last action failed",
+                title: store.isOffline ? "Server offline" : "Last action failed",
                 message: error,
                 isRetrying: store.isLoading,
                 onRetry: { Task { await store.refreshAll() } }
             )
         }
 
-        if store.garminNeedsConnection {
+        if store.isServerConfigured, store.garminNeedsConnection {
             GarminConnectBanner(
                 title: "Garmin not connected",
                 message: "Connect your Garmin account (with 2FA if enabled) to sync real data from Garmin Connect.",
@@ -205,29 +208,65 @@ struct DashboardView: View {
 
     @ViewBuilder
     private var tabContent: some View {
-        switch selectedTab {
-        case .today:
-            kpiSection
-            TodayEnvironmentCard()
-        case .current:
-            CurrentValuesView()
-        case .averages:
-            AveragesView()
-        case .trends:
-            chartsSection
-        case .history:
-            HistoryArchiveView()
-            DetailedVitalsView()
-        case .activities:
-            ActivitiesView()
-        case .ai:
-            aiContextBar
-            evaluationSection
-            AskAIChatView()
-                .id("chat")
-        case .notes:
-            notesSection
+        if !store.isServerConfigured {
+            serverSetupCard
+        } else {
+            switch selectedTab {
+            case .today:
+                kpiSection
+                TodayEnvironmentCard()
+            case .current:
+                CurrentValuesView()
+            case .averages:
+                AveragesView()
+            case .trends:
+                chartsSection
+            case .history:
+                HistoryArchiveView()
+                DetailedVitalsView()
+            case .activities:
+                ActivitiesView()
+            case .ai:
+                aiContextBar
+                evaluationSection
+                AskAIChatView()
+                    .id("chat")
+            case .notes:
+                notesSection
+            }
         }
+    }
+
+    private var serverSetupCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "server.rack")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.gvSky)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Connect to your Garmin Vitals server")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Color.gvText)
+                    Text("This Mac app is an online client for your always-on VM.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.gvMuted)
+                }
+            }
+            Text("Your Garmin archive, AI briefs, chat, Garmin tokens and OpenCode Go key live on the canonical server, shared with the iPhone PWA. Make sure Tailscale is connected on this Mac, then open Settings and enter your server's private HTTPS URL (for example https://garmin-vitals.<your-tailnet>.ts.net).")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.gvMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                showSettings = true
+            } label: {
+                Label("Set Server URL", systemImage: "gearshape")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.gvGreen)
+            .foregroundStyle(Color.gvInk)
+        }
+        .gvCard(padding: 16)
     }
 
     /// Local interval selector for the AI tab only — controls the context window
@@ -278,7 +317,9 @@ struct DashboardView: View {
                     Text("Garmin Vitals")
                         .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(Color.gvText)
-                    if store.health != nil {
+                    if !store.isServerConfigured {
+                        StatusPill(text: "SETUP", tint: .gvAmber)
+                    } else if store.health != nil {
                         StatusPill(text: "LIVE", tint: .gvGreen)
                     }
                 }
@@ -297,7 +338,7 @@ struct DashboardView: View {
                     .font(.system(size: 12, weight: .semibold))
             }
             .buttonStyle(.bordered)
-            .disabled(store.isSyncing)
+            .disabled(!store.isServerConfigured || store.isSyncing)
 
             Button {
                 store.promptGarminLogin(reason: nil)
@@ -306,6 +347,7 @@ struct DashboardView: View {
                     .font(.system(size: 12, weight: .semibold))
             }
             .buttonStyle(.bordered)
+            .disabled(!store.isServerConfigured)
             .help(store.health?.hasGarminTokens == true ? "Garmin account — reconnect" : "Connect Garmin account")
 
             Button {
@@ -315,12 +357,13 @@ struct DashboardView: View {
                     .font(.system(size: 12, weight: .semibold))
             }
             .buttonStyle(.bordered)
-            .help("Backend settings")
+            .help("Server settings")
         }
     }
 
     private var headerSubtitle: String {
-        guard let health = store.health else { return "Waiting for the backend on \(store.baseURLString)…" }
+        if !store.isServerConfigured { return "No server configured — open Settings to connect to your VM" }
+        guard let health = store.health else { return "Waiting for the server at \(store.baseURLString)…" }
         let syncText = health.lastSync.map { "Synced \(Format.relative(from: $0))" } ?? "Not synced yet"
         let dataDate = store.today?.vitals.map { " · Latest data \(Format.shortDate(day: $0.date))" } ?? ""
         return "\(syncText) · LLM: \(health.llmProvider)\(dataDate)"

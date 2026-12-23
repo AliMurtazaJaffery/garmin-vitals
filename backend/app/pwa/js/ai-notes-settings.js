@@ -430,10 +430,6 @@
           const j = await res.json();
           if (typeof j.detail === 'string') detail = j.detail;
         } catch (e) { /* ignore */ }
-        if (res.status === 401 && /access token/i.test(detail)) {
-          GV.showTokenGate(detail);
-          return;
-        }
         throw new Error(detail);
       }
       const reader = res.body.getReader();
@@ -493,7 +489,7 @@
           pushError('Response stopped.');
         }
       } else if (e instanceof GV.AuthError) {
-        // gate already shown
+        // auth failure already surfaced by the API helper
       } else {
         pushError(e.message || 'Could not reach the server. Check your connection and try again.');
       }
@@ -856,14 +852,6 @@
     }
   };
 
-  GV.actions['forget-token'] = function () {
-    localStorage.removeItem(GV.TOKEN_KEY);
-    GV.state.token = '';
-    GV.toast('Saved access token forgotten');
-    GV.closeSheet();
-    GV.showTokenGate('Access token required.');
-  };
-
   GV.actions['refresh-all'] = async function () {
     const s = GV.state;
     GV.resetData();
@@ -932,11 +920,8 @@
       '<div class="sheet-actions"><button class="btn" data-action="open-ai-config">' + (ai.configured ? 'Manage OpenCode Go' : 'Connect OpenCode Go') + '</button></div>' +
       '</div>';
 
-    body += '<div class="detail-group"><h3>Access & This Device</h3>' +
-      '<div class="sheet-actions" style="margin-top:0">' +
-        (s.token ? '<button class="btn rose" data-action="forget-token">Forget saved access token</button>' : '<span class="hint">No access token stored on this device.</span>') +
-      '</div>' +
-      '<div class="hint mt-8">The PWA is served by your own server at <code>/app/</code>. Add it to your iPhone Home Screen from Safari for a full-screen, offline-shell app.</div>' +
+    body += '<div class="detail-group"><h3>About</h3>' +
+      '<div class="hint">The PWA is served by your Garmin Vitals server at <code>/app/</code>. Add it to your iPhone Home Screen from Safari for a full-screen, offline-shell app; data stays on your server.</div>' +
       '</div>';
 
     if (s.settingsLoading) {

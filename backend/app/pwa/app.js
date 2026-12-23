@@ -106,15 +106,6 @@
     }
   });
 
-  // ---------- Submit handler (token gate) ----------
-  document.addEventListener('submit', function (ev) {
-    if (ev.target && ev.target.id === 'gate-form') {
-      ev.preventDefault();
-      const input = document.getElementById('gate-token');
-      GV.submitToken(input ? input.value : '');
-    }
-  });
-
   // ---------- Keyboard handling ----------
   document.addEventListener('keydown', function (ev) {
     const el = ev.target;
@@ -136,10 +127,6 @@
       ev.preventDefault();
       const fn = GV.actions['set-environment-location'];
       if (fn) fn(el);
-      return;
-    }
-    if (el.id === 'gate-token' && ev.key === 'Enter') {
-      // let the form submit handler run
       return;
     }
   });

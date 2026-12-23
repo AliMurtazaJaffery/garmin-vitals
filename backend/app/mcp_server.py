@@ -1,18 +1,18 @@
-"""Garmin Vitals MCP server (stdio transport).
+"""Garmin Vitals MCP server (stdio or Streamable HTTP at ``/mcp``).
 
-Exposes the local SQLite health data and actions as MCP tools so OpenCode
-(and Claude/Cursor) can analyze recovery, training and notes with whatever
-model the client already uses — no separate Ollama/LLM setup needed for that.
+Exposes the server's SQLite health archive and actions as MCP tools so
+OpenCode (and Claude/Cursor) can analyze recovery, training and notes with
+whatever model the client already uses — no separate Ollama/LLM setup needed
+for that.
 
 Reads/writes go straight to the same SQLite DB and backend modules as the
-FastAPI app.
+FastAPI app. The canonical deployment is the always-on VM: its FastAPI
+backend serves this server over Streamable HTTP at ``/mcp`` (reached through
+Tailscale Serve), and the repo-root ``opencode.json`` points OpenCode there.
 
-Run from ``backend/``::
+Run standalone from ``backend/`` (stdio transport)::
 
     .venv/bin/python -m app.mcp_server
-
-Registered for OpenCode in the repo-root ``opencode.json`` under
-``mcp.servers.garmin-vitals``.
 """
 
 from __future__ import annotations
@@ -29,10 +29,10 @@ mcp = MCPServer(
     "garmin-vitals",
     log_level="WARNING",
     instructions=(
-        "Local Garmin Vitals health dashboard archive backed by SQLite. "
+        "Garmin Vitals server health archive backed by SQLite. "
         "Call get_overview first for a compact snapshot (counts, latest vitals, latest evaluation), "
         "then get_history / get_insights / get_averages / get_activities / get_notes / get_latest_evaluation / list_evaluations for detail. "
-        "The local archive keeps all available Garmin history (daily summaries, sleep stages, HRV, training load, etc.); "
+        "The server's SQLite archive keeps all available Garmin history (daily summaries, sleep stages, HRV, training load, etc.); "
         "get_history(days=3650) returns the entire archive. "
         "Actions available: add_note, sync_data (full=true backfills all history), analyze_activities (category_key='all' or e.g. 'running'), analyze_insight (scope=trend|averages|current|history|activity), run_evaluation. "
         "This is recovery/energy information only — never diagnose medical conditions; "
@@ -296,7 +296,8 @@ def run_evaluation(days: int = 7) -> dict[str, Any]:
 
 
 def main() -> None:
-    # Default transport is stdio (one JSON-RPC message stream on stdin/stdout).
+    # Standalone default: stdio (one JSON-RPC stream on stdin/stdout).
+    # In the FastAPI server, main.py mounts the Streamable HTTP manager at /mcp.
     mcp.run()
 
 

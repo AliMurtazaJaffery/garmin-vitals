@@ -140,7 +140,7 @@ struct AIAnalysisSheet: View {
                                     .lineLimit(1)
                             }
                         }
-                        Text("Generated from your local SQLite archive by OpenCode Go · informational only, not medical advice.")
+                        Text("Generated from your Garmin Vitals archive by OpenCode Go · informational only, not medical advice.")
                             .font(.system(size: 9.5))
                             .foregroundStyle(Color.gvMuted)
                             .fixedSize(horizontal: false, vertical: true)

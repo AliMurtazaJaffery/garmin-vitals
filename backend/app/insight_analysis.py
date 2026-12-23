@@ -619,7 +619,7 @@ def build_payload(
         rows = db.get_recent_activities(2000)
         row = next((r for r in rows if str(r.get("activity_id")) == str(activity_id)), None)
         if row is None:
-            raise InsightAnalysisError("That activity is not in the local archive.", 404)
+            raise InsightAnalysisError("That activity is not in the archive.", 404)
         same_type_key = str(row.get("activity_type") or "other")
         related = [r for r in rows if str(r.get("activity_type") or "other") == same_type_key and str(r.get("activity_id")) != str(activity_id)][:8]
         window = {"start_date": row.get("date"), "end_date": row.get("date"), "label": f"activity on {row.get('date')}"}

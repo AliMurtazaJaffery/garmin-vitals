@@ -3,8 +3,6 @@
   'use strict';
 
   const GV = window.GV || (window.GV = {});
-  const TOKEN_KEY = 'gv_access_token';
-  GV.TOKEN_KEY = TOKEN_KEY;
 
   GV.INFO = {
     body_battery: 'Body Battery (0–100) estimates available energy from HRV, resting HR, sleep and stress. Higher means more reserves; dips show when stress drained it.',
@@ -40,7 +38,6 @@
   };
 
   GV.state = {
-    token: localStorage.getItem(TOKEN_KEY) || '',
     tab: 'today',
     health: null,
     online: true,
@@ -81,8 +78,6 @@
     analyses: new Map(),
     activityDetails: new Map(),
     sheet: null,
-    showTokenGate: false,
-    tokenError: '',
     lastRefresh: 0,
   };
 
@@ -254,9 +249,7 @@
   GV.AuthError = AuthError;
 
   GV.authHeaders = function (extra) {
-    const headers = Object.assign({ Accept: 'application/json' }, extra || {});
-    if (GV.state.token) headers.Authorization = 'Bearer ' + GV.state.token;
-    return headers;
+    return Object.assign({ Accept: 'application/json' }, extra || {});
   };
 
   GV.api = async function (path, opts) {
@@ -274,10 +267,6 @@
         const j = await res.json();
         detail = typeof j.detail === 'string' ? j.detail : (j.detail ? JSON.stringify(j.detail) : '');
       } catch (e) { /* ignore */ }
-      if (res.status === 401 && /access token/i.test(detail)) {
-        GV.showTokenGate(detail);
-        throw new AuthError(detail);
-      }
       const err = new Error(detail || ('Request failed (' + res.status + ')'));
       err.status = res.status;
       throw err;
@@ -367,34 +356,6 @@
 
   GV.emptyHtml = function (title, sub) {
     return '<div class="empty"><strong>' + esc(title) + '</strong>' + (sub ? esc(sub) : '') + '</div>';
-  };
-
-  // ---------- Auth gate ----------
-  GV.showTokenGate = function (detail) {
-    const s = GV.state;
-    if (s.showTokenGate) return;
-    s.showTokenGate = true;
-    s.token = '';
-    localStorage.removeItem(TOKEN_KEY);
-    s.tokenError = detail === 'Access token required.' ? 'Enter the access token configured on your server.' : (detail || 'Access token required.');
-    s.loading = {};
-    GV.renderAll();
-  };
-
-  GV.submitToken = function (raw) {
-    const token = (raw || '').trim();
-    if (!token) {
-      const el = document.getElementById('gate-error');
-      if (el) el.textContent = 'Enter the access token from your server .env.';
-      return;
-    }
-    GV.state.token = token;
-    localStorage.setItem(TOKEN_KEY, token);
-    GV.state.showTokenGate = false;
-    GV.state.tokenError = '';
-    GV.state.loading = {};
-    GV.state.health = null;
-    GV.initAfterAuth();
   };
 
   // ---------- Data loading ----------
@@ -526,20 +487,6 @@
   };
 
   // ---------- Shell / rendering ----------
-  function tokenGateHtml() {
-    const s = GV.state;
-    return '<div class="gate-screen">' +
-      '<div class="brand-heart" style="width:54px;height:54px;border-radius:16px">' + GV.ic('heart', 26) + '</div>' +
-      '<h1>Garmin Vitals</h1>' +
-      '<p>This server is protected with an access token. Enter the token from your server’s <code>.env</code> file (<code>APP_ACCESS_TOKEN</code>).</p>' +
-      '<form id="gate-form" autocomplete="off">' +
-      '<input id="gate-token" type="password" placeholder="Access token" autocomplete="current-password" autocapitalize="off" spellcheck="false">' +
-      '<button class="btn primary" type="submit">Unlock</button>' +
-      '</form>' +
-      '<div class="gate-error" id="gate-error">' + esc(s.tokenError || '') + '</div>' +
-      '</div>';
-  }
-
   function shellHtml() {
     return '<header class="topbar" id="topbar"></header>' +
       '<nav class="tabs" id="tabs"></nav>' +
@@ -551,12 +498,6 @@
   GV.renderAll = function () {
     const root = document.getElementById('app');
     if (!root) return;
-    if (GV.state.showTokenGate) {
-      root.innerHTML = tokenGateHtml();
-      const input = document.getElementById('gate-token');
-      if (input) setTimeout(() => input.focus(), 60);
-      return;
-    }
     root.innerHTML = shellHtml();
     GV.updateChrome();
     GV.updateView();
@@ -581,7 +522,7 @@
     if (!top || !tabs) return;
     const health = s.health;
     const live = s.online && !!health;
-    let sub = 'Local health archive';
+    let sub = 'Health archive';
     if (health && health.last_sync) {
       sub = 'Synced ' + GV.relTime(health.last_sync);
     } else if (!s.online) {
@@ -839,7 +780,6 @@
       navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
     }
     const s = GV.state;
-    if (s.showTokenGate) { GV.renderAll(); return; }
     GV.renderAll();
     try {
       await GV.ensureHealth(true);

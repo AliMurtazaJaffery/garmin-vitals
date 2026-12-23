@@ -265,7 +265,7 @@ struct GarminLoginView: View {
     }
 
     private var footerNote: some View {
-        Text("Your password goes only to your local backend at \(store.baseURLString) to sign in to Garmin Connect, and is never saved. Garmin then keeps a private session token on this Mac so future syncs run automatically.")
+        Text("Your password goes only to your Garmin Vitals server at \(store.baseURLString) to sign in to Garmin Connect, and is never saved. Garmin then keeps a private session token on the server so future syncs run automatically.")
             .font(.system(size: 10))
             .foregroundStyle(Color.gvMuted)
             .fixedSize(horizontal: false, vertical: true)

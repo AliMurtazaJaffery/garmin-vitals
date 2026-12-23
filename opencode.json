@@ -3,9 +3,10 @@
   "mcp": {
     "servers": {
       "garmin-vitals": {
-        "type": "local",
-        "command": [".venv/bin/python", "-m", "app.mcp_server"],
-        "cwd": "backend"
+        "type": "remote",
+        "url": "{env:GARMIN_VITALS_URL}/mcp",
+        "oauth": false,
+        "timeout": 120000
       }
     }
   }

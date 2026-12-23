@@ -209,7 +209,7 @@ struct ActivityDetailView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.gvText)
             }
-            Text("Garmin Connect stores the GPS track, laps and heart-rate zones per activity. Fetch them once with your cached Garmin login — they are then kept in the local archive.")
+            Text("Garmin Connect stores the GPS track, laps and heart-rate zones per activity. Fetch them once with your server's Garmin login — they are then kept in the archive on your server.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Color.gvMuted)
                 .fixedSize(horizontal: false, vertical: true)

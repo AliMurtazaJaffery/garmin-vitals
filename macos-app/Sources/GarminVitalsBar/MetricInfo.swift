@@ -383,9 +383,9 @@ enum MetricHelp {
             detail: "Sleep Need adjusts with training load, HRV, stress and sleep history. Comparing your average total sleep (night + naps) with this target shows whether you are keeping up day to day."
         ),
         "local_archive": MetricInfoItem(
-            title: "Local archive",
-            summary: "Number of days of health data stored in the local SQLite database.",
-            detail: "Garmin Vitals keeps all synced history on this Mac; normal Sync never deletes older days."
+            title: "Archive",
+            summary: "Number of days of health data stored in your server's SQLite archive.",
+            detail: "Garmin Vitals keeps all synced history on your Garmin Vitals server; normal Sync never deletes older days."
         ),
         // MARK: Activity detail (map, splits, HR zones, best efforts)
         "activity_max_hr": MetricInfoItem(
@@ -396,7 +396,7 @@ enum MetricHelp {
         "activity_map": MetricInfoItem(
             title: "Route map",
             summary: "GPS track recorded by your watch, drawn with MapKit.",
-            detail: "Fetched from Garmin Connect as an encoded polyline and stored locally (only for outdoor activities with GPS). Tap any activity row to open it."
+            detail: "Fetched from Garmin Connect as an encoded polyline and stored in the archive on your server (only for outdoor activities with GPS). Tap any activity row to open it."
         ),
         "splits": MetricInfoItem(
             title: "Splits & laps",

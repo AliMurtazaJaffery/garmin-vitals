@@ -1,16 +1,19 @@
-"""FastAPI JSON API for Garmin Vitals + mobile PWA front end.
+"""FastAPI JSON API + mobile PWA + remote MCP endpoint for Garmin Vitals.
 
 Run from ``backend/``::
 
     uvicorn app.main:app --reload
 
 Bind address comes from ``HOST`` / ``PORT`` in the repo-root ``.env``
-(default ``127.0.0.1:8000``). The macOS menu bar app talks to this local API.
-A mobile-first installable PWA is served at ``/app/`` (and ``/`` redirects
-there) so the same backend can be hosted on an always-on home server / free VM
-and added to an iPhone Home Screen. Set ``APP_ACCESS_TOKEN`` to require a bearer
-token on non-loopback ``/api/*`` calls when exposing the server through
-Tailscale or another private tunnel.
+(default ``127.0.0.1:8000``). This is the single canonical server for the
+online macOS menu bar app and the installable mobile PWA at ``/app/`` (root
+``/`` redirects there). On the always-on VM it is published on loopback only
+and reached privately through Tailscale Serve. ``/mcp`` exposes the same
+archive and actions over MCP Streamable HTTP for OpenCode.
+
+``APP_ACCESS_TOKEN`` is a dormant legacy gate for non-loopback ``/api/*``
+calls; the Tailscale-only deployment leaves it unset and relies on tailnet
+membership, with no token UI or token setup.
 """
 
 from __future__ import annotations
@@ -25,7 +28,10 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from mcp.server.streamable_http_manager import StreamableHTTPASGIApp
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field, field_validator
+from starlette.routing import Route
 
 from . import (
     activity_analysis,
@@ -38,6 +44,7 @@ from . import (
     garmin_auth,
     garmin_sync,
     insight_analysis,
+    mcp_server,
 )
 from .config import get_settings
 
@@ -50,6 +57,21 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# MCP Streamable HTTP endpoint (served at /mcp by the same container)
+# ---------------------------------------------------------------------------
+
+# Initialize MCPServer's Streamable HTTP session manager. DNS-rebinding host
+# checks are disabled because the backend sits behind Tailscale Serve (which
+# terminates HTTPS with the VM's .ts.net hostname) and publishes only on
+# 127.0.0.1. Access is bounded by tailnet membership.
+_mcp_http_app = mcp_server.mcp.streamable_http_app(
+    streamable_http_path="/mcp",
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+)
+_mcp_session_manager = mcp_server.mcp.session_manager
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -59,7 +81,9 @@ async def lifespan(app: FastAPI):
         settings.db_path,
         settings.llm_provider,
     )
-    yield
+    async with _mcp_session_manager.run():
+        logger.info("MCP Streamable HTTP ready at /mcp")
+        yield
 
 
 app = FastAPI(title="Garmin Vitals", version="1.0.0", lifespan=lifespan)
@@ -207,7 +231,7 @@ def today() -> dict:
 def history(days: int = Query(default=14, ge=0, le=3650)) -> list[dict]:
     """Array of daily_vitals ordered ascending by date.
 
-    ``days=0`` returns the entire local archive (all history); otherwise the
+    ``days=0`` returns the entire archive (all history); otherwise the
     most recent ``days`` rows.
     """
     return db.get_daily_vitals(days)
@@ -474,7 +498,7 @@ def chat_models() -> dict:
 
 @app.post("/api/chat/config")
 def chat_config(req: ChatConfigRequest) -> dict:
-    """Validate and save an OpenCode Go API key and/or model (stored locally, 0600)."""
+    """Validate and save an OpenCode Go API key and/or model on the server (0600)."""
     try:
         return chat.save_chat_config(req.api_key, req.model)
     except chat.ChatError as exc:
@@ -483,7 +507,7 @@ def chat_config(req: ChatConfigRequest) -> dict:
 
 @app.delete("/api/chat/config")
 def chat_disconnect() -> dict:
-    """Forget the locally saved OpenCode Go API key/model."""
+    """Forget the server-saved OpenCode Go API key/model."""
     try:
         return chat.disconnect_chat_config()
     except chat.ChatError as exc:
@@ -516,6 +540,15 @@ def chat_stream(req: ChatRequest):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Remote MCP (Streamable HTTP at /mcp)
+# ---------------------------------------------------------------------------
+
+app.router.routes.append(
+    Route("/mcp", endpoint=StreamableHTTPASGIApp(_mcp_session_manager))
+)
 
 
 # ---------------------------------------------------------------------------

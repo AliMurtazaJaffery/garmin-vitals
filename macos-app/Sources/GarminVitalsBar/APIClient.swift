@@ -1,6 +1,7 @@
 // APIClient.swift
-// Async URLSession client for the local Garmin Vitals backend (default http://127.0.0.1:8000)
-// plus the shared @MainActor AppStore that drives both the menu bar popover and dashboard window.
+// Async URLSession client for the canonical Garmin Vitals server (the always-on
+// VM behind Tailscale Serve, configured in Settings) plus the shared @MainActor
+// AppStore that drives both the menu bar popover and dashboard window.
 
 import Foundation
 
@@ -8,6 +9,7 @@ import Foundation
 
 enum APIError: LocalizedError {
     case invalidURL(String)
+    case notConfigured
     case offline(String)
     case server(Int, String)
     case decoding(String)
@@ -16,19 +18,21 @@ enum APIError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL(let value):
-            return "Invalid backend URL: \(value)"
+            return "Invalid server URL: \(value)"
+        case .notConfigured:
+            return "Set your Garmin Vitals server URL in Settings."
         case .offline(let base):
-            return "Can't reach the backend at \(base). Start the server on :8000 (cd backend && uvicorn app.main:app --reload), then hit Retry."
+            return "Can't reach your Garmin Vitals server at \(base). Check that Tailscale is connected and the server is running, then hit Retry."
         case .server(let status, let message):
-            return "Backend error \(status): \(message)"
+            return "Server error \(status): \(message)"
         case .decoding(let detail):
-            return "Couldn't read the backend response: \(detail)"
+            return "Couldn't read the server response: \(detail)"
         case .invalidResponse:
-            return "The backend returned an unexpected response."
+            return "The server returned an unexpected response."
         }
     }
 
-    /// Message suitable for showing directly to the user (no "Backend error 400:" prefix).
+    /// Message suitable for showing directly to the user (no "Server error 400:" prefix).
     var friendlyMessage: String {
         switch self {
         case .server(_, let message):
@@ -42,14 +46,16 @@ enum APIError: LocalizedError {
 // MARK: - API client
 
 final class APIClient: @unchecked Sendable {
-    static let defaultBaseURLString = "http://127.0.0.1:8000"
+    /// Empty until the user enters the always-on server URL in Settings (or
+    /// install_services.sh --server-url / GARMIN_VITALS_URL supplies it).
+    static let defaultBaseURLString = ""
 
-    let baseURL: URL
+    let baseURL: URL?
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
-    init(baseURL: URL = URL(string: APIClient.defaultBaseURLString)!) {
+    init(baseURL: URL? = nil) {
         self.baseURL = baseURL
 
         let configuration = URLSessionConfiguration.ephemeral
@@ -75,6 +81,9 @@ final class APIClient: @unchecked Sendable {
         bodyData: Data? = nil,
         timeout: TimeInterval = 15
     ) async throws -> Data {
+        guard let baseURL else {
+            throw APIError.notConfigured
+        }
         guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
             throw APIError.invalidURL(baseURL.absoluteString)
         }
@@ -191,7 +200,7 @@ final class APIClient: @unchecked Sendable {
         return try await request(path: "/api/environment/location/search?q=\(encoded)", timeout: 20)
     }
 
-    /// Choose a city by name (geocoded once on the backend) as the weather/air location.
+    /// Choose a city by name (geocoded once on the server) as the weather/air location.
     func setEnvironmentLocation(city: String) async throws -> EnvironmentLocationResponse {
         let body = try encoder.encode(EnvironmentLocationRequest(city: city, latitude: nil, longitude: nil, name: nil))
         return try await request(path: "/api/environment/location", method: "PUT", bodyData: body, timeout: 30)
@@ -330,6 +339,9 @@ final class APIClient: @unchecked Sendable {
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    guard let baseURL else {
+                        throw APIError.notConfigured
+                    }
                     guard let url = URL(string: "/api/chat/stream", relativeTo: baseURL)?.absoluteURL else {
                         throw APIError.invalidURL(baseURL.absoluteString)
                     }
@@ -413,9 +425,10 @@ final class APIClient: @unchecked Sendable {
 @MainActor
 final class AppStore: ObservableObject {
     static let baseURLKey = "garminVitalsBaseURL"
+    static let envURLKey = "GARMIN_VITALS_URL"
     static let defaultBaseURL = APIClient.defaultBaseURLString
     /// Interval presets used by stock/crypto-style selectors (Trends / Averages).
-    /// 3650 is the "All" sentinel (all local history).
+    /// 3650 is the "All" sentinel (all server history).
     static let allowedRanges = [3, 7, 14, 30, 60, 90, 180, 365, 3650]
     static let allRangeDays = 3650
     /// Local AI context-window presets (the AI tab has its own selector).
@@ -524,6 +537,8 @@ final class AppStore: ObservableObject {
     @Published private(set) var baseURLString: String {
         didSet { UserDefaults.standard.set(baseURLString, forKey: Self.baseURLKey) }
     }
+    /// True after the first-launch Settings prompt has been shown.
+    @Published private(set) var didPromptServerSetup = false
 
     private var client: APIClient
     private var autoRefreshTask: Task<Void, Never>?
@@ -532,22 +547,47 @@ final class AppStore: ObservableObject {
     private var chatTask: Task<Void, Never>?
 
     init() {
-        let saved = UserDefaults.standard.string(forKey: Self.baseURLKey) ?? Self.defaultBaseURL
-        baseURLString = saved
-        client = APIClient(baseURL: Self.normalizedURL(saved))
+        let saved = (UserDefaults.standard.string(forKey: Self.baseURLKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let environmentURL = (ProcessInfo.processInfo.environment[Self.envURLKey] ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let initial = Self.normalizedURL(saved.isEmpty ? environmentURL : saved)
+        baseURLString = initial.map(Self.cleanURLString) ?? ""
+        client = APIClient(baseURL: initial)
     }
 
     // MARK: Derived state
 
-    static func normalizedURL(_ raw: String) -> URL {
+    /// True when a server URL has been saved (or supplied via GARMIN_VITALS_URL).
+    var isServerConfigured: Bool {
+        !baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Show the Settings sheet once on launch when no server is configured yet.
+    func promptServerSetupIfNeeded() -> Bool {
+        guard !isServerConfigured, !didPromptServerSetup else { return false }
+        didPromptServerSetup = true
+        return true
+    }
+
+    /// Normalize a server URL (adds https:// for .ts.net hosts, default http://
+    /// for explicit local-dev hosts, strips trailing slashes). Nil if blank or invalid.
+    static func normalizedURL(_ raw: String) -> URL? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { text = defaultBaseURL }
+        while text.hasSuffix("/") { text.removeLast() }
+        guard !text.isEmpty else { return nil }
         let lower = text.lowercased()
         if !lower.hasPrefix("http://") && !lower.hasPrefix("https://") {
-            text = "http://" + text
+            text = (lower.contains(".ts.net") ? "https://" : "http://") + text
         }
+        guard let url = URL(string: text), let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
+
+    static func cleanURLString(_ url: URL) -> String {
+        var text = url.absoluteString
         while text.hasSuffix("/") { text.removeLast() }
-        return URL(string: text) ?? URL(string: defaultBaseURL)!
+        return text
     }
 
     /// True when no Garmin tokens are stored yet.
@@ -587,7 +627,7 @@ final class AppStore: ObservableObject {
         return id
     }
 
-    /// True when we have never successfully talked to the backend (or it dropped).
+    /// True when we have never successfully talked to the server (or it dropped).
     var isOffline: Bool { health == nil }
 
     var hasAnyData: Bool { today?.vitals != nil || health != nil }
@@ -602,19 +642,27 @@ final class AppStore: ObservableObject {
     // MARK: Base URL
 
     func applyBaseURL(_ raw: String) {
-        let normalized = Self.normalizedURL(raw)
-        var cleaned = normalized.absoluteString
-        while cleaned.hasSuffix("/") { cleaned.removeLast() }
-        baseURLString = cleaned
+        let trim = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let normalized = Self.normalizedURL(trim) else {
+            baseURLString = ""
+            client = APIClient(baseURL: nil)
+            resetServerState()
+            return
+        }
+        baseURLString = Self.cleanURLString(normalized)
         client = APIClient(baseURL: normalized)
-        errorMessage = nil
-        statusMessage = nil
-        lastRefresh = .distantPast
-        chatStatus = nil
-        chatStatusLoaded = false
-        chatStatusError = nil
-        chatModels = []
-        chatModelsError = nil
+        resetServerState()
+        Task { await refreshAll() }
+    }
+
+    /// Clear all loaded data whenever the server URL changes or is cleared.
+    private func resetServerState() {
+        health = nil
+        today = nil
+        history = []
+        activities = []
+        latestEvaluation = nil
+        notes = []
         insights = nil
         averages = nil
         baselines = nil
@@ -624,13 +672,21 @@ final class AppStore: ObservableObject {
         activityDetails = [:]
         activityDetailErrors = [:]
         activityAnalyses = [:]
-        activityAnalysisLoadingKey = nil
         activityAnalysisErrors = [:]
         insightAnalyses = [:]
-        insightAnalysisLoadingKey = nil
         insightAnalysisErrors = [:]
+        locationSearchResults = []
+        locationSearchError = nil
+        garminStatus = nil
+        errorMessage = nil
+        statusMessage = nil
+        lastRefresh = .distantPast
+        chatStatus = nil
+        chatStatusLoaded = false
+        chatStatusError = nil
+        chatModels = []
+        chatModelsError = nil
         clearChat()
-        Task { await refreshAll() }
     }
 
     // MARK: Refresh
@@ -647,12 +703,19 @@ final class AppStore: ObservableObject {
     }
 
     func refreshIfStale() async {
+        guard isServerConfigured else { return }
         if today == nil || Date().timeIntervalSince(lastRefresh) > 30 {
             await refreshAll()
         }
     }
 
     func refreshAll() async {
+        guard isServerConfigured else {
+            isLoading = false
+            health = nil
+            errorMessage = nil
+            return
+        }
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
@@ -661,8 +724,8 @@ final class AppStore: ObservableObject {
         do {
             async let healthTask = api.fetchHealth()
             async let todayTask = api.fetchToday()
-            // The local archive is small enough to load whole; each section
-            // slices it with its own local interval tabs (Trends, Averages, AI).
+            // The archive is small enough to load whole; each section slices
+            // it with its own interval tabs (Trends, Averages, AI).
             async let historyTask = api.fetchHistory(days: 0)
             async let activitiesTask = api.fetchActivities(limit: 500)
             async let notesTask = api.fetchNotes(days: 7)
@@ -706,7 +769,7 @@ final class AppStore: ObservableObject {
 
     // MARK: Actions
 
-    /// Quick refresh of the recent window. Older local history stays untouched.
+    /// Quick refresh of the recent window. Older server history stays untouched.
     func sync() async {
         guard !isSyncing else { return }
         isSyncing = true
@@ -978,7 +1041,7 @@ final class AppStore: ObservableObject {
     }
 
     /// One-time / on-demand full-history backfill from Garmin Connect. Existing
-    /// local rows are merged, never deleted.
+    /// server rows are merged, never deleted.
     func backfillHistory() async {
         guard !isSyncing else { return }
         isSyncing = true

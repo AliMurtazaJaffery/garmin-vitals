@@ -1,6 +1,6 @@
 // Garmin Vitals PWA service worker.
 // Keeps the app shell available offline; API requests always go to the network.
-const CACHE = 'garmin-vitals-shell-v2';
+const CACHE = 'garmin-vitals-shell-v4';
 const SHELL = [
   '/app/',
   '/app/index.html',

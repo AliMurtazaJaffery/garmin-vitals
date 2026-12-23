@@ -1073,7 +1073,7 @@ def get_meta(key: str) -> Any:
 
 
 def get_archive_summary() -> dict[str, Any]:
-    """All-time totals and coverage across the local archive."""
+    """All-time totals and coverage across the archive."""
     with connection() as conn:
         row = conn.execute(
             """

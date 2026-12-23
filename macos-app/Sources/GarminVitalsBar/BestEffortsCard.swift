@@ -58,7 +58,7 @@ struct BestEffortsCard: View {
                         Text("Best efforts need lap splits")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.gvText)
-                        Text("Press Sync splits to fetch each activity's laps, HR zones and GPS track from Garmin Connect (one cached login). Then fastest 1 km, 5 km, 10 km, half and marathon are computed locally from your recorded laps.")
+                        Text("Press Sync splits to fetch each activity's laps, HR zones and GPS track from Garmin Connect (one Garmin login on your server). Then fastest 1 km, 5 km, 10 km, half and marathon are computed on your server from recorded laps.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(Color.gvMuted)
                             .fixedSize(horizontal: false, vertical: true)

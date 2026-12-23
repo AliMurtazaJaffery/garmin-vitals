@@ -2,7 +2,7 @@
 
 Public entrypoint: ``evaluate_vitals(days: int) -> dict``.
 
-It gathers a compact JSON snapshot of the full local archive (or the last
+It gathers a compact JSON snapshot of the full server archive (or the last
 ``days`` days / explicit date range) — columnar daily vitals, every activity in
 the window, notes, body composition, personal records, race predictions,
 interval averages and archive totals — asks the configured provider for strict
@@ -358,7 +358,7 @@ def build_health_payload(
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> dict[str, Any]:
-    """Compact, complete snapshot of the local archive for the LLM.
+    """Compact, complete snapshot of the server archive for the LLM.
 
     Daily vitals are encoded columnar (dates + aligned column arrays + per-column
     stats) so years of data stay compact. All activities in the window, notes in

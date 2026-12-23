@@ -6,7 +6,7 @@ Authentication is a Console personal API key (``oc_sk_...``) with Models-only
 permission. Such keys are covered by an active Go subscription and draw from
 the same 5-hour / weekly / monthly allowance.
 
-The API key is stored locally in ``CHAT_CONFIG_PATH`` (default
+The API key is stored on the server in ``CHAT_CONFIG_PATH`` (default
 ``data/chat_config.json``, git-ignored, 0600) or supplied via the
 ``OPENCODE_API_KEY`` / ``OPENCODE_GO_MODEL`` environment variables. Keys are
 never returned by the API (only a masked hint) and never logged.
@@ -52,7 +52,7 @@ _FALLBACK_MODELS: list[dict[str, Any]] = [
 
 CHAT_SYSTEM_PROMPT = """You are Garmin Vitals, a grounded recovery and energy assistant inside the user's private Garmin health dashboard.
 
-You receive a JSON snapshot of the user's own local archive for {window} (ending {today}) — daily vitals, every activity and note in that window, all-time body composition, personal records, race predictions, interval averages and archive totals, plus optionally their latest AI recovery brief — followed by the conversation. Follow these rules strictly:
+You receive a JSON snapshot of the user's Garmin Vitals server archive for {window} (ending {today}) — daily vitals, every activity and note in that window, all-time body composition, personal records, race predictions, interval averages and archive totals, plus optionally their latest AI recovery brief — followed by the conversation. Follow these rules strictly:
 - Use ONLY the facts in the health data snapshot and the conversation. Never invent numbers, dates, activities, notes, or trends.
 - Ground your answer in the user's actual numbers and dates. Cite specific values (for example HRV, resting HR, sleep score/hours, Body Battery, stress, steps, training readiness, activities) when relevant.
 - The daily_vitals section is columnar: dates is the ordered list of days and every array in columns aligns with dates by index. null means that metric was not recorded that day; never treat missing as zero. stats gives count/average/min/max/first/last per column. naps lists individual recorded daytime naps in the window (times, duration_min, source, feedback); nap_count/nap_total_sec in daily_vitals are per-day aggregates and naps are separate from overnight sleep (Garmin's sleep duration/score/stages exclude naps). activities lists every session in the window; body_composition, personal_records, race_predictions, averages_by_interval and archive_totals are all-time context — use them when relevant.
@@ -394,7 +394,7 @@ def save_chat_config(api_key: str | None, model: str | None) -> dict[str, Any]:
 
 
 def disconnect_chat_config() -> dict[str, Any]:
-    """Remove the locally saved key/model (env-provided settings remain)."""
+    """Remove the server-saved key/model (env-provided settings remain)."""
     path = _config_path()
     try:
         path.unlink()
@@ -629,7 +629,7 @@ def prepare_chat(
     """Validate config/input and build the upstream request. Raises ChatError.
 
     The data window defaults to the AI context tabs (``days``; 0 or >= 3650
-    means the entire local archive). If the latest user message names a period
+    means the entire archive). If the latest user message names a period
     (e.g. "last 60 days", "in September 2026", "all time"), that period
     overrides the default for this turn.
     """

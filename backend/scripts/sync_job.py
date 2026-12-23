@@ -26,7 +26,7 @@ from app.garmin_sync import GarminAuthError, sync_garmin_data  # noqa: E402
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync Garmin Connect data into the local archive.")
+    parser = argparse.ArgumentParser(description="Sync Garmin Connect data into the server archive.")
     parser.add_argument("days", nargs="?", type=int, default=14, help="Recent days to refresh (default 14)")
     parser.add_argument("--full", action="store_true", help="Backfill the entire available Garmin history")
     args = parser.parse_args()

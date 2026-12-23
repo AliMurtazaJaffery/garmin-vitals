@@ -3,7 +3,7 @@
 The Activities tab groups sessions into canonical categories (Running, Tennis,
 Padel, Strength, Swimming, Walking, ...), computes local stats in Swift and can
 ask the AI model for a focused analysis of the selected category. This module
-builds a compact, grounded payload from the local SQLite archive and calls the
+builds a compact, grounded payload from the server's SQLite archive and calls the
 configured OpenCode Go model (same saved key/model as chat and AI briefs).
 """
 
@@ -187,7 +187,7 @@ def analyze_activities(category: str = "all") -> dict[str, Any]:
     key, rows = _select_activities(category)
     if not rows:
         label = "activities" if key == "all" else activity_category_label(key)
-        raise ActivityAnalysisError(f"No {label} sessions found in the local archive yet.", 404)
+        raise ActivityAnalysisError(f"No {label} sessions found in the archive yet.", 404)
 
     label = "All activities" if key == "all" else activity_category_label(key)
     stats = summarize_activities(rows, key)

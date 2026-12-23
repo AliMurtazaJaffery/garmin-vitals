@@ -654,7 +654,7 @@ struct ActivitiesView: View {
                     if let recommendations = analysis.recommendations, !recommendations.isEmpty {
                         bulletBlock("Suggestions", recommendations, tint: .gvGreen)
                     }
-                    Text("Generated from your local \(group.key == "all" ? "activity archive" : group.label.lowercased() + " sessions") by OpenCode Go · informational only, not medical advice.")
+                    Text("Generated from your \(group.key == "all" ? "activity archive" : group.label.lowercased() + " sessions") by OpenCode Go · informational only, not medical advice.")
                         .font(.system(size: 9.5))
                         .foregroundStyle(Color.gvMuted)
                         .fixedSize(horizontal: false, vertical: true)

@@ -423,7 +423,7 @@
     const rangeText = s.trendDays > 0 ? 'last ' + TREND_RANGES.find((r) => r.days === s.trendDays)?.label : 'entire archive';
     let html = '<div class="view-header"><div>' +
       '<div class="view-title">Trends</div>' +
-      '<div class="view-sub">' + GV.esc(s.trendDays > 0 ? rangeText : 'Entire local archive') + (rows.length ? ' · ' + rows.length + ' days' : '') + '</div>' +
+      '<div class="view-sub">' + GV.esc(s.trendDays > 0 ? rangeText : 'Entire archive') + (rows.length ? ' · ' + rows.length + ' days' : '') + '</div>' +
     '</div></div>';
 
     html += '<div class="pill-tabs">' + TREND_RANGES.map((r) => (

@@ -418,7 +418,7 @@
             '<div class="row-right"><div class="row-value">' + (rec ? GV.fmtRace(rec.time_sec) : DASH) + '</div><div class="row-note">recent</div></div>' +
           '</div>';
         }).join('') + '</div>' +
-        '<div class="hint mt-8">Computed locally from stored running laps' + (be.activities_with_splits != null ? ' · ' + be.activities_with_splits + ' activities with splits' : '') + '.</div>' +
+        '<div class="hint mt-8">Computed on your server from stored running laps' + (be.activities_with_splits != null ? ' · ' + be.activities_with_splits + ' activities with splits' : '') + '.</div>' +
       '</div>';
     }
 

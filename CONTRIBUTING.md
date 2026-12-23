@@ -1,6 +1,6 @@
 # Contributing to Garmin Vitals
 
-Thanks for wanting to improve Garmin Vitals! This is a personal, local-first project — contributions that keep it private, honest and useful are very welcome.
+Thanks for wanting to improve Garmin Vitals! This is a private, single-server personal health project — contributions that keep it private, honest and useful are very welcome.
 
 ## Ground rules
 

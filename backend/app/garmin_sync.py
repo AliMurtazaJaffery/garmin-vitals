@@ -13,7 +13,7 @@ Design notes
   the sync continues. A small pause follows each request to stay well within
   Garmin's rate limits.
 * Existing rows are merged (non-null values overwrite, old fields are kept if a
-  source temporarily fails), so the local SQLite archive never shrinks because
+  source temporarily fails), so the server's SQLite archive never shrinks because
   of a partial sync.
 * The archive stores every returned field in normalized columns plus a per-day
   ``raw_json`` (raw Garmin payloads) and full activity/weigh-in raw payloads.

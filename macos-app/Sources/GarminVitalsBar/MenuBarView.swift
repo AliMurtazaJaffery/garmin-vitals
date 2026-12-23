@@ -1,6 +1,6 @@
 // MenuBarView.swift
 // Compact 340pt popover: today's vitals, AI readiness strip, actions, and the
-// optional Settings sheet for pointing at another backend URL.
+// optional Settings sheet for pointing at the always-on Garmin Vitals server.
 // Also hosts the shared theme + small reusable views used by DashboardView.
 
 import SwiftUI
@@ -132,9 +132,10 @@ struct ReadinessBadge: View {
 }
 
 struct OfflineBanner: View {
-    var title: String = "Backend offline"
+    var title: String = "Server offline"
     let message: String
     var isRetrying: Bool = false
+    var retryTitle: String = "Retry"
     var onRetry: (() -> Void)? = nil
 
     var body: some View {
@@ -155,7 +156,7 @@ struct OfflineBanner: View {
             Spacer(minLength: 4)
             if let onRetry {
                 Button(action: onRetry) {
-                    Text(isRetrying ? "Retrying…" : "Retry")
+                    Text(isRetrying ? "Retrying…" : retryTitle)
                         .font(.system(size: 10.5, weight: .semibold))
                 }
                 .buttonStyle(.bordered)
@@ -253,41 +254,45 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 12) {
             header
 
-            if let error = store.errorMessage {
-                OfflineBanner(
-                    title: store.isOffline ? "Backend offline" : "Last action failed",
-                    message: error,
-                    isRetrying: store.isLoading,
-                    onRetry: { Task { await store.refreshAll() } }
-                )
-            }
-
-            if store.garminNeedsConnection {
-                GarminConnectBanner(
-                    title: "Garmin not connected",
-                    message: "Connect your Garmin account to sync real data.",
-                    actionTitle: "Connect"
-                ) {
-                    store.promptGarminLogin(reason: nil)
-                }
-            }
-
-            if store.isLoading && store.today == nil && store.health == nil {
-                loadingState
+            if !store.isServerConfigured {
+                serverSetupCard
             } else {
-                vitalsGrid
-                secondaryStatsRow
-                readinessStrip
-                askAIButton
-
-                if let status = store.statusMessage, store.errorMessage == nil {
-                    Label(status, systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color.gvGreen)
-                        .lineLimit(1)
+                if let error = store.errorMessage {
+                    OfflineBanner(
+                        title: store.isOffline ? "Server offline" : "Last action failed",
+                        message: error,
+                        isRetrying: store.isLoading,
+                        onRetry: { Task { await store.refreshAll() } }
+                    )
                 }
 
-                actionGrid
+                if store.garminNeedsConnection {
+                    GarminConnectBanner(
+                        title: "Garmin not connected",
+                        message: "Connect your Garmin account to sync real data.",
+                        actionTitle: "Connect"
+                    ) {
+                        store.promptGarminLogin(reason: nil)
+                    }
+                }
+
+                if store.isLoading && store.today == nil && store.health == nil {
+                    loadingState
+                } else {
+                    vitalsGrid
+                    secondaryStatsRow
+                    readinessStrip
+                    askAIButton
+
+                    if let status = store.statusMessage, store.errorMessage == nil {
+                        Label(status, systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color.gvGreen)
+                            .lineLimit(1)
+                    }
+
+                    actionGrid
+                }
             }
 
             footerRow
@@ -298,6 +303,9 @@ struct MenuBarView: View {
         .preferredColorScheme(.dark)
         .task {
             store.startAutoRefresh()
+            if store.promptServerSetupIfNeeded() {
+                showSettings = true
+            }
             await store.refreshIfStale()
         }
         .sheet(isPresented: $showSettings) {
@@ -334,9 +342,11 @@ struct MenuBarView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
-            if store.health != nil {
+            if !store.isServerConfigured {
+                StatusPill(text: "SETUP", tint: .gvAmber)
+            } else if store.health != nil {
                 StatusPill(text: "LIVE", tint: .gvGreen)
-            } else if let error = store.errorMessage, error.contains("Invalid backend URL") {
+            } else if let error = store.errorMessage, error.contains("Invalid server URL") {
                 StatusPill(text: "CONFIG", tint: .gvRose)
             }
             Button {
@@ -349,14 +359,43 @@ struct MenuBarView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Backend settings")
+            .help("Server settings")
         }
     }
 
     private var subtitleText: String {
-        guard let health = store.health else { return "Waiting for backend…" }
+        if !store.isServerConfigured { return "No server configured" }
+        guard let health = store.health else { return "Waiting for server…" }
         let syncText = health.lastSync.map { "Synced \(Format.relative(from: $0))" } ?? "Not synced yet"
         return "\(syncText) · \(health.llmProvider)"
+    }
+
+    private var serverSetupCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Image(systemName: "server.rack")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.gvSky)
+                Text("Connect to your server")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(Color.gvText)
+            }
+            Text("Garmin Vitals runs on your always-on VM. Connect Tailscale on this Mac, then enter your server's private HTTPS URL (for example https://garmin-vitals.<your-tailnet>.ts.net).")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.gvMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                showSettings = true
+            } label: {
+                Label("Set Server URL", systemImage: "gearshape")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.gvGreen)
+            .foregroundStyle(Color.gvInk)
+        }
+        .gvCard(padding: 12)
     }
 
     private var loadingState: some View {
@@ -711,22 +750,24 @@ struct MenuBarView: View {
 
             Spacer()
 
-            Button {
-                store.promptGarminLogin(reason: nil)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: store.health?.hasGarminTokens == true ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text(store.health?.hasGarminTokens == true ? "Garmin" : "Connect Garmin")
-                        .font(.system(size: 11, weight: .semibold))
+            if store.isServerConfigured {
+                Button {
+                    store.promptGarminLogin(reason: nil)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: store.health?.hasGarminTokens == true ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(store.health?.hasGarminTokens == true ? "Garmin" : "Connect Garmin")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.gvMuted)
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(Color.gvMuted)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .help("Garmin account — connect or reconnect")
             }
-            .buttonStyle(.plain)
-            .help("Garmin account — connect or reconnect")
 
-            Text(store.baseURLString.replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: ""))
+            Text(store.baseURLString.isEmpty ? "Not configured" : store.baseURLString.replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: ""))
                 .font(.system(size: 9.5, design: .monospaced))
                 .foregroundStyle(Color.gvMuted.opacity(0.75))
                 .lineLimit(1)
@@ -742,13 +783,14 @@ struct SettingsView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var urlText = ""
+    @State private var urlError: String?
     @State private var locationQuery = ""
 
     var body: some View {
         ScrollView {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Backend Settings")
+                Text("Server Settings")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(Color.gvText)
                 Spacer()
@@ -761,13 +803,20 @@ struct SettingsView: View {
                     .font(.system(size: 9.5, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(Color.gvMuted)
-                TextField("http://127.0.0.1:8000", text: $urlText)
+                TextField("https://garmin-vitals.<your-tailnet>.ts.net", text: $urlText)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(apply)
-                Text("Defaults to http://127.0.0.1:8000. Point this at another Mac or Tailscale host if the backend runs elsewhere. Saving refreshes the app immediately.")
+                    .onChange(of: urlText) { _, _ in urlError = nil }
+                Text("The private HTTPS URL of your always-on Garmin Vitals server (Oracle Free VM behind Tailscale Serve). Connect Tailscale on this Mac, paste the URL here, and save. Leave blank to disconnect this Mac.")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.gvMuted)
                     .fixedSize(horizontal: false, vertical: true)
+                if let urlError {
+                    Text(urlError)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.gvRose)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             VStack(alignment: .leading, spacing: 9) {
@@ -818,7 +867,7 @@ struct SettingsView: View {
                         .foregroundStyle(Color.gvMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Pulls every available Garmin day (daily summaries, sleep stages, HRV, readiness, training status/load, VO₂ max, respiration, weight, personal records, race predictions and all activities) into the local SQLite archive. Existing history is merged, never deleted. A backfill can take about a minute.")
+                Text("Pulls every available Garmin day (daily summaries, sleep stages, HRV, readiness, training status/load, VO₂ max, respiration, weight, personal records, race predictions and all activities) into your server's SQLite archive. Existing history is merged, never deleted. A backfill can take about a minute.")
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.gvMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -837,11 +886,12 @@ struct SettingsView: View {
             locationCard
 
             HStack {
-                Button("Reset to Default") {
-                    urlText = AppStore.defaultBaseURL
+                Button("Clear") {
+                    urlText = ""
+                    urlError = nil
                 }
                 Spacer()
-                Button("Save & Retry", action: apply)
+                Button("Save & Connect", action: apply)
                     .buttonStyle(.borderedProminent)
                     .tint(.gvGreen)
             }
@@ -991,6 +1041,11 @@ struct SettingsView: View {
     }
 
     private func apply() {
+        let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && AppStore.normalizedURL(trimmed) == nil {
+            urlError = "Enter a valid server URL, e.g. https://garmin-vitals.<your-tailnet>.ts.net"
+            return
+        }
         store.applyBaseURL(urlText)
         dismiss()
     }

@@ -1,7 +1,7 @@
 {
   "name": "Garmin Vitals",
   "short_name": "Vitals",
-  "description": "Local-first Garmin health, sleep, recovery and training dashboard.",
+  "description": "Private single-server Garmin health, sleep, recovery and training dashboard.",
   "start_url": "/app/",
   "scope": "/app/",
   "display": "standalone",
